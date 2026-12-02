@@ -184,6 +184,16 @@ Locally, `node deploy/submissions/dev.mjs` runs the console at
 `http://localhost:8001`: sign in as `dev@example.com`, and the code prints in
 that terminal instead of being emailed.
 
+### Graduates editing their submission
+
+Under the form, **Already filled it out? Edit your submission** emails a code to
+the address on their submission and then fills the form with what they sent.
+Saving changes the same submission (`deploy/submissions/edit.mjs`); new files
+go through `swap.mjs`, the same path as the console's Replace. An edit to a
+live directory profile sends it back to "Waiting review" in the console. The
+codes' sender is `EDIT_MAIL_FROM` in `.env` (or `CONSOLE_MAIL_FROM` if unset).
+Locally the code prints in the `dev.mjs` terminal.
+
 ### Student Directory
 
 Graduates who answer yes to the Student Directory also upload a small JPEG

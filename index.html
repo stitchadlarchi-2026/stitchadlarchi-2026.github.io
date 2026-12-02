@@ -354,6 +354,15 @@
   .lnks .xask a, .lnks .xfield .xhint a { color: inherit; text-underline-offset: 3px; }
   .lnks .xnote { margin: -.4em 0 0; text-transform: none; letter-spacing: 0; line-height: 1.5; border-left: 2px solid var(--red); padding-left: .8em; }
   .lnks .xmore { display: grid; gap: 1.6em; }
+  .lnks .xedit { display: grid; gap: .8em; justify-items: start; width: 100%; }
+  .lnks .xedit-panel { display: grid; gap: .9em; justify-items: start; width: 100%; max-width: 30em; border-left: 2px solid var(--red); padding-left: .9em; }
+  .lnks .xedit-panel[hidden], .lnks .xedit .xfield[hidden] { display: none; }
+  .lnks .xedit-panel .xfield { width: 100%; }
+  .lnks .xedit-panel input { font: inherit; text-transform: none; letter-spacing: 0; color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid var(--ink); border-radius: 0; padding: .45em 0; width: 100%; outline: none; }
+  .lnks .xedit-panel input:focus { border-color: var(--red); box-shadow: 0 1px 0 var(--red); }
+  .lnks .xedit-panel .xsubmit { margin-top: 0; }
+  .lnks #xEditCode { font-size: 1.4em; letter-spacing: .3em; max-width: 9em; }
+  .lnks #xEditMsg { color: var(--ink); }
   .lnks .xmore[hidden] { display: none; }
   .lnks .xtile { display: flex; gap: 1.2em; align-items: flex-end; }
   .lnks .xtile[hidden] { display: none; }
@@ -584,6 +593,25 @@
         <div>
           <div class="xform-wrap">
             <p class="xstep">Tell us who you are and whether you’d like to exhibit on the night and be in the Student Directory. If you say yes to either, we ask for your project details, a headshot and your poster.</p>
+
+            <div class="xedit" id="xEditBox">
+              <button type="button" class="xfile" id="xEditOpen" aria-expanded="false" aria-controls="xEditPanel">[ Already filled it out? Edit your submission ]</button>
+              <div class="xedit-panel" id="xEditPanel" hidden>
+                <p class="xhint">Enter the email address you gave on the form. We’ll email you a 6-digit code, then show your answers so you can change them.</p>
+                <div class="xfield">
+                  <label for="xEditEmail">Your email</label>
+                  <input id="xEditEmail" type="email" inputmode="email" autocomplete="email" maxlength="254">
+                </div>
+                <button type="button" class="xsubmit" id="xEditSend">[ Send me a code ]</button>
+                <div class="xfield" id="xEditCodeRow" hidden>
+                  <label for="xEditCode">Code from the email</label>
+                  <input id="xEditCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+                  <button type="button" class="xsubmit" id="xEditVerify">[ Open my submission ]</button>
+                </div>
+                <p class="xstatus" id="xEditMsg" role="status" aria-live="polite"></p>
+              </div>
+              <p class="xnote" id="xEditBanner" hidden><span id="xEditBannerText"></span> <button type="button" class="xclear" id="xEditStop">Stop editing</button></p>
+            </div>
 
             <form class="xform" id="xForm" novalidate>
               <div class="xfield">
@@ -1784,7 +1812,7 @@
       const blob = await makeTile();
       if (!blob) { showError("photo", "That photo could not be cropped in this browser. Please try another browser."); return; }
       if (tile) URL.revokeObjectURL(tile.url);
-      tile = { blob, url: URL.createObjectURL(blob) };
+      tile = { blob, url: URL.createObjectURL(blob), existing: false };
       $("xTileImg").src = tile.url;
       $("xTile").hidden = false;
       if (pending) { $("xPhotoName").textContent = pending.name + ", cropped to 600 × 800, black and white."; pending = null; }
@@ -2000,6 +2028,178 @@
     window.addEventListener("beforeunload", e => { if (uploading) { e.preventDefault(); e.returnValue = ""; } });
     const LABEL = { photo: "Headshot", poster: "Image 1", poster2: "Image 2", poster3: "Image 3" };
 
+    // ---------------- Edit your submission
+    // An emailed code opens the graduate's own submission: the form fills with
+    // it, and Save changes updates it in place (edit.mjs on the server). The
+    // edit token lives only in this variable, never in storage.
+    let editing = null; // { token, submission, removed: Set }
+    const editMsg = $("xEditMsg");
+    $("xEditOpen").addEventListener("click", () => {
+      const open = $("xEditPanel").hidden;
+      $("xEditPanel").hidden = !open;
+      $("xEditOpen").setAttribute("aria-expanded", String(open));
+      if (open) $("xEditEmail").focus();
+    });
+    async function editPost(path, body) {
+      const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json", ...(editing ? { "x-edit-token": editing.token } : {}) }, body: JSON.stringify(body) });
+      let data = {};
+      try { data = await res.json(); } catch {}
+      return { res, data };
+    }
+    $("xEditSend").addEventListener("click", async () => {
+      const email = $("xEditEmail").value.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { editMsg.textContent = "Please enter the email address you gave on the form."; return; }
+      $("xEditSend").disabled = true;
+      try {
+        const { res, data } = await editPost("/_s/edit/code", { email });
+        if (!res.ok) { editMsg.textContent = data.error || "That did not work. Please try again."; return; }
+        editMsg.textContent = "If a submission has that email, a code is on its way. It works for 10 minutes. Check your spam folder if it has not arrived in a minute.";
+        $("xEditCodeRow").hidden = false;
+        $("xEditCode").value = "";
+        $("xEditCode").focus();
+      } catch { editMsg.textContent = "That did not work. Check your connection and try again."; }
+      finally { $("xEditSend").disabled = false; }
+    });
+    $("xEditCode").addEventListener("input", () => { if ($("xEditCode").value.replace(/\D/g, "").length === 6) $("xEditVerify").click(); });
+    $("xEditVerify").addEventListener("click", async () => {
+      const code = $("xEditCode").value.replace(/\D/g, "");
+      if (code.length !== 6) { editMsg.textContent = "The code is 6 digits."; return; }
+      if ($("xEditVerify").disabled) return;
+      $("xEditVerify").disabled = true;
+      try {
+        const { res, data } = await editPost("/_s/edit/verify", { email: $("xEditEmail").value.trim(), code });
+        if (!res.ok) { editMsg.textContent = data.error || "That did not work. Please try again."; return; }
+        await startEditing(data.token, data.submission);
+      } catch { editMsg.textContent = "That did not work. Check your connection and try again."; }
+      finally { $("xEditVerify").disabled = false; }
+    });
+    async function startEditing(token, sub) {
+      $("xAgain").click();   // a clean form first
+      editing = { token, submission: sub, removed: new Set() };
+      form.name.value = sub.name;
+      form.email.value = sub.email;
+      form.querySelector('input[name="exhibit"][value="' + (sub.exhibit ? "yes" : "no") + '"]').checked = true;
+      form.querySelector('input[name="directory"][value="' + (sub.directory ? "yes" : "no") + '"]').checked = true;
+      if (sub.degree) {
+        const known = [...degreeSel.options].some(o => o.value === sub.degree || o.textContent === sub.degree);
+        degreeSel.value = known ? sub.degree : "other";
+        degreeOther.hidden = known; if (!known) degreeOther.value = sub.degree;
+      }
+      $("xTitle").value = sub.title;
+      overview.value = sub.overview; overview.dispatchEvent(new Event("input"));
+      form.linkedin.value = sub.linkedin; form.instagram.value = sub.instagram; form.site.value = sub.website; form.from.value = sub.from;
+      form.consent.checked = !!(sub.exhibit || sub.directory);
+      // The current headshot shows as the tile; choosing a new photo replaces it.
+      if (sub.files.photo) {
+        try {
+          const r = await fetch("/_s/edit/media/photo", { headers: { "x-edit-token": token } });
+          if (r.ok) {
+            const blob = await r.blob();
+            tile = { blob, url: URL.createObjectURL(blob), existing: true };
+            $("xTileImg").src = tile.url; $("xTile").hidden = false;
+            $("xPhotoName").textContent = "Your current headshot. Choose a photo to replace it.";
+          }
+        } catch {}
+      }
+      // Current images are kept unless replaced or removed.
+      IMAGES.forEach(([key, id]) => {
+        const f = sub.files[key];
+        if (!f) return;
+        $(id + "Name").textContent = "Your current image is kept (PNG, " + sizeText(f.size) + "). Choose a file to replace it.";
+        $(id + "Clear").hidden = false;
+      });
+      answered();
+      const when = sub.submittedAt ? new Date(sub.submittedAt).toLocaleDateString("en-AU", { day: "numeric", month: "long" }) : "";
+      $("xEditBannerText").textContent = "You’re editing the submission you sent" + (when ? " on " + when : "") + ". Change anything below, then press Save changes.";
+      $("xEditBanner").hidden = false;
+      $("xEditPanel").hidden = true; $("xEditOpen").hidden = true;
+      submitBtn.textContent = "[ Save changes ]";
+      editMsg.textContent = "";
+      form.name.focus();
+    }
+    function stopEditing() {
+      editing = null;
+      $("xEditBanner").hidden = true;
+      $("xEditOpen").hidden = false; $("xEditOpen").setAttribute("aria-expanded", "false");
+      $("xEditCodeRow").hidden = true;
+      submitBtn.textContent = "[ Submit ]";
+    }
+    $("xEditStop").addEventListener("click", () => { stopEditing(); $("xAgain").click(); });
+    // In edit mode, Remove first undoes a newly chosen file (the kept image is
+    // back), and on the kept image itself marks it to be removed on save.
+    // These run after the form's own handlers, which have already cleared the input.
+    IMAGES.forEach(([key, id]) => {
+      let picked = false;
+      $(id).addEventListener("change", () => { if (!editing) return; picked = !!$(id).files[0]; if (picked) editing.removed.delete(key); });
+      $(id + "Clear").addEventListener("click", () => {
+        if (!editing || !editing.submission.files[key]) return;
+        if (picked) {
+          picked = false;
+          $(id + "Name").textContent = "Your current image is kept. Choose a file to replace it.";
+          $(id + "Clear").hidden = false;
+          return;
+        }
+        editing.removed.add(key);
+        $(id + "Name").textContent = "This image will be removed when you save. Choose a file to replace it instead.";
+      });
+    });
+
+    async function saveEdit(ans) {
+      const want = ans.ex || ans.dir;
+      const files = {};
+      if (want) {
+        if (tile && !tile.existing) files.photo = new File([tile.blob], "headshot.jpg", { type: "image/jpeg" });
+        for (const [key, id, web] of IMAGES) {
+          const f = $(id).files[0];
+          if (!f) continue;
+          files[key] = f;
+          if (ans.dir) {
+            progress.hidden = false; barFill.style.width = "0%"; progressText.textContent = "Preparing your images for the Student Directory…";
+            const pw = await webCopy(f, (await imageChecks[key]).d, 2400, 0.88);
+            if (pw) files[web] = new File([pw], web + ".jpg", { type: "image/jpeg" });
+          }
+        }
+      }
+      const body = {
+        name: form.name.value, email: form.email.value, exhibit: ans.ex, directory: ans.dir,
+        ...(want ? {
+          degree: degreeSel.value === "other" ? degreeOther.value : degreeSel.value, title: $("xTitle").value, overview: overview.value,
+          linkedin: form.linkedin.value, instagram: form.instagram.value, website: form.site.value, from: form.from.value, consent: form.consent.checked,
+        } : {}),
+        remove: [...editing.removed],
+        files: Object.fromEntries(Object.entries(files).map(([k, f]) => [k, { size: f.size, type: f.type || "" }])),
+      };
+      progress.hidden = false; barFill.style.width = "0%"; progressText.textContent = "Saving…";
+      const saved = await editPost("/_s/edit/save", body);
+      if (saved.res.status === 401) { status.textContent = saved.data.error || "Your edit session has ended. Ask for a new code."; stopEditing(); return; }
+      if (!saved.res.ok || !saved.data.ok) {
+        if (saved.data.fields) Object.entries(saved.data.fields).forEach(([k, m]) => showError(k, m));
+        status.textContent = saved.data.error || "That did not save. Please try again.";
+        return;
+      }
+      let result = saved.data;
+      if (!result.done) {
+        let etags;
+        try { etags = await uploadAll(result.swap.files, result.swap.partSize, files); }
+        catch { status.textContent = "The upload stopped. Check your connection and press Save changes to try again."; return; }
+        progressText.textContent = "Checking your files…";
+        const fin = await editPost("/_s/edit/complete", { swap: result.swap.token, etags });
+        if (!fin.res.ok || !fin.data.ok) {
+          if (fin.data.fields) Object.entries(fin.data.fields).forEach(([k, m]) => showError(k, m));
+          status.textContent = fin.data.error || "That did not save. Please try again.";
+          return;
+        }
+        result = fin.data;
+      }
+      showDone({}, ans);
+      $("xDoneSaved").hidden = false;
+      $("xDoneSaved").textContent = "Your changes are saved." + (result.review ? " Your Student Directory profile goes back to the committee for a quick check before it shows again." : "");
+      $("xDoneFiles").hidden = true;
+      $("xDoneListed").hidden = !ans.dir || !!result.review;
+      if (result.failed) $("xDoneSaved").textContent += " One file could not be used: " + result.failed;
+      stopEditing();
+    }
+
     function showDone(names, { ex, dir }) {
       const first = form.name.value.trim().split(/\s+/)[0];
       $("xDoneName").textContent = first ? ", " + first : "";
@@ -2033,6 +2233,11 @@
           status.textContent = "Some fields need another look.";
           const el = $(fields[Object.keys(errs)[0]]);
           (el.matches("fieldset") ? el.querySelector("input") : el).focus();
+          return;
+        }
+        if (editing) {
+          submitBtn.disabled = true; submitBtn.textContent = "[ Saving… ]"; status.textContent = "";
+          await saveEdit(answered());
           return;
         }
         // Turnstile writes its token into the form when its check passes.
@@ -2102,13 +2307,16 @@
         uploading = false;
         progress.hidden = true;
         submitBtn.disabled = false;
-        submitBtn.textContent = "[ Submit ]";
+        submitBtn.textContent = editing ? "[ Save changes ]" : "[ Submit ]";
         // A Turnstile token works once; get a fresh one for the next attempt.
         if (sent && window.turnstile) window.turnstile.reset();
       }
     });
 
+    const savedText = $("xDoneSaved").textContent;
     $("xAgain").addEventListener("click", () => {
+      $("xDoneSaved").textContent = savedText; $("xDoneFiles").hidden = false;
+      if (editing && !done.hidden) stopEditing();
       form.reset();
       degreeOther.hidden = true;
       count.textContent = "0 / " + MAX_WORDS; count.classList.remove("over");
@@ -2165,7 +2373,7 @@
           a.className = "gcard"; a.href = "#directory/" + encodeURIComponent(g.slug);
           a.style.setProperty("--i", Math.min(i, 30));
           const img = document.createElement("img");
-          img.src = g.photo; img.alt = ""; img.loading = "lazy"; img.decoding = "async";
+          img.src = g.photo || BLANK; img.alt = ""; img.loading = "lazy"; img.decoding = "async";
           const n = document.createElement("span"); n.className = "gc-name"; n.textContent = g.name;
           a.append(img, n);
           if (g.degree) { const f = document.createElement("span"); f.className = "gc-from"; f.textContent = g.degree; a.append(f); }
@@ -2209,6 +2417,8 @@
       });
     return gradLoading;
   }
+  // A hidden headshot: a transparent pixel, so the tile keeps its size and grey background.
+  const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
   function showGraduate(slug) {
     const g = slug && graduates && graduates.find(x => x.slug === slug);
     gradList.hidden = !!g; gradProfile.hidden = !g;
@@ -2216,7 +2426,7 @@
       document.title = baseTitle;
       return;
     }
-    document.getElementById("gpPhoto").src = g.photo;
+    document.getElementById("gpPhoto").src = g.photo || BLANK;
     document.getElementById("gpPhoto").alt = g.name;
     document.getElementById("gpName").textContent = g.name;
     document.getElementById("gpDegree").textContent = g.degree || "";

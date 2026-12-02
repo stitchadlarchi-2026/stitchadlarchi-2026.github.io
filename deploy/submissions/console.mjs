@@ -12,8 +12,8 @@
  * Signed in, the console shows who is on the site right now (from the page's
  * heartbeat, see deploy/usage/beacon.js), what the upload pipeline is doing,
  * and every submission, and lets an admin edit a submission's fields, approve
- * or hide it in the Student Directory, remove one of its images, or delete it
- * outright. Every change is written to an audit log on the data volume, with
+ * or hide it in the Student Directory, remove one of its images, remove or
+ * replace its headshot, or delete it outright. Every change is written to an audit log on the data volume, with
  * who made it and what it was before. Every request that changes anything
  * must come from the console's own origin and carry a custom header, on top of
  * the SameSite cookie.
@@ -38,7 +38,7 @@ const IP_PER_10_MIN = 20;
 const COOKIE = 'stitch_admin';
 
 /** Fields an admin may change, and how each is checked: the same rules as the form. */
-const EDITABLE = ['name', 'email', 'exhibit', 'listed', 'degree', 'title', 'overview', 'linkedin', 'instagram', 'website', 'from'];
+const EDITABLE = ['name', 'email', 'exhibit', 'listed', 'photoHidden', 'degree', 'title', 'overview', 'linkedin', 'instagram', 'website', 'from'];
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
@@ -168,6 +168,7 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
       decision: ctx.approvals()[r.id] ?? null,
       latest: latestIds.has(r.id),
       status: statusById.get(r.id) ?? null,
+      photoHidden: !!r.photoHidden,
       editedAt: r.editedAt ?? null, editedBy: r.editedBy ?? null,
       files,
     };
@@ -321,6 +322,13 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
         return json(res, 200, { ok: true });
       }
 
+      if (one[3] === 'photo' && req.method === 'DELETE') {
+        if (!r.files.photo) return json(res, 404, { error: 'There is no headshot.' });
+        await ctx.removeFiles(r, ['photo']);
+        await audit(email, 'removed the headshot from', r, {});
+        return json(res, 200, { ok: true });
+      }
+
       if (one[3] && req.method === 'DELETE') {
         const kind = one[3];
         if (!ctx.IMAGES.includes(kind) || !r.files[kind]) return json(res, 404, { error: 'No such image.' });
@@ -337,7 +345,7 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
         for (const key of EDITABLE) {
           if (!(key in b)) continue;
           let v = b[key];
-          if (key === 'exhibit' || key === 'listed') {
+          if (key === 'exhibit' || key === 'listed' || key === 'photoHidden') {
             if (typeof v !== 'boolean') { problems[key] = 'Yes or no.'; continue; }
           } else if (key === 'email') {
             v = ctx.check.email(v);
@@ -352,7 +360,7 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
             v = ctx.check.line(v, ctx.LIMITS[key] ?? 150);
             if (key === 'name' && v.split(' ').filter(Boolean).length < 2) { problems.name = 'A first and last name.'; continue; }
           }
-          const old = key === 'exhibit' ? r.exhibit !== false : key === 'listed' ? !!r.listed : (r[key] ?? '');
+          const old = key === 'exhibit' ? r.exhibit !== false : key === 'listed' || key === 'photoHidden' ? !!r[key] : (r[key] ?? '');
           if (old !== v) {
             before[key] = old;
             after[key] = v;
@@ -377,120 +385,35 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
   }
 
   // ------------------------------------------------------------ replacing a file
-  //
-  // An admin adds or replaces the headshot or a project image. The browser
-  // uploads straight to R2, as the form does (a 250 MB PNG is over
-  // Cloudflare's 100 MB request limit), under a new key; /complete checks the
-  // object's real type and pixel size the same way the form's /complete does,
-  // copies it down over the old file, then deletes the old object from R2.
-  // The old file stays in place until the new one has passed every check.
-  const REPLACEABLE = ['photo', ...ctx.IMAGES];
-  const pending = new Map(); // token -> { id, email, kind, items: [{ kind, f }], exp }
-
+  // An admin adds or replaces the headshot or a project image: swap.mjs does
+  // the upload to R2, the checks, and the swap. The old file stays until the
+  // new one has passed every check.
   async function replaceStart(req, res, r, email) {
-    if (!ctx.r2) return json(res, 503, { error: 'Uploads are not set up on this server.' });
-    if (r.state !== 'stored') return json(res, 409, { error: 'Wait until this submission has finished saving.' });
     const b = await body(req);
     const kind = String(b.kind ?? '');
-    if (!REPLACEABLE.includes(kind)) return json(res, 422, { error: 'That is not a file this submission can have.' });
-    const items = [];
-    const plan = (k, f) => {
-      const spec = ctx.KINDS[k];
-      const size = Number(f?.size);
-      const ext = ctx.EXT_OF_MIME[String(f?.type ?? '').toLowerCase()];
-      if (!Number.isSafeInteger(size) || size <= 0) return `Choose a file for the ${spec.label}.`;
-      if (!ext || !spec.types[ext]) return `The ${spec.label} must be ${ctx.typeList(spec)}.`;
-      if (size > spec.types[ext]) return `That ${spec.label} is too big. The limit is ${spec.types[ext] / 1048576} MB.`;
-      items.push({ kind: k, f: { key: `submissions/${r.id}/admin-${Date.now()}-${k}.${ext}`, size, ext, stored: false } });
-      return '';
-    };
-    const wrong = plan(kind, b.file) || (ctx.IMAGES.includes(kind) && r.listed && b.web ? plan(ctx.WEB_OF[kind], b.web) : '');
-    if (wrong) return json(res, 422, { error: wrong });
-    const answer = { token: randomBytes(24).toString('base64url'), partSize: ctx.PART_SIZE, files: {} };
-    try {
-      for (const it of items) {
-        it.f.uploadId = await ctx.r2.createMultipart(it.f.key, ctx.MIME[it.f.ext]);
-        answer.files[it.kind === kind ? 'main' : 'web'] = { urls: ctx.r2.partUrls(it.f.key, it.f.uploadId, it.f.size, ctx.PART_SIZE, 3600) };
-      }
-    } catch (e) {
-      console.error(`console replace ${r.id}: R2 failed`, e.message);
-      for (const it of items) if (it.f.uploadId) ctx.r2.abortMultipart(it.f.key, it.f.uploadId).catch(() => {});
-      return json(res, 503, { error: 'Uploads are busy. Try again in a minute.' });
-    }
-    const now = Date.now();
-    for (const [t, p] of pending) if (p.exp < now) pending.delete(t);
-    pending.set(answer.token, { id: r.id, email, kind, items, exp: now + 3600_000 });
-    return json(res, 200, answer);
+    if (!ctx.swaps.REPLACEABLE.includes(kind)) return json(res, 422, { error: 'That is not a file this submission can have.' });
+    const wants = { [kind]: b.file };
+    const web = ctx.WEB_OF[kind];
+    if (web && r.listed && b.web) wants[web] = b.web;
+    const out = await ctx.swaps.start(r, `admin:${email}`, wants);
+    if (out.status !== 200) return json(res, out.status, { error: out.error });
+    const files = { main: out.plan.files[kind] };
+    if (web && out.plan.files[web]) files.web = out.plan.files[web];
+    return json(res, 200, { token: out.plan.token, partSize: out.plan.partSize, files });
   }
 
   async function replaceComplete(req, res, r, email) {
     const b = await body(req);
-    const p = pending.get(String(b.token ?? ''));
-    if (!p || p.id !== r.id || p.email !== email || p.exp < Date.now()) return json(res, 404, { error: 'That upload has expired. Choose the file again.' });
-    pending.delete(String(b.token));
-    const drop = async () => {
-      for (const it of p.items) {
-        if (it.f.uploadId) await ctx.r2.abortMultipart(it.f.key, it.f.uploadId).catch(() => {});
-        await ctx.r2.delete(it.f.key).catch(() => {});
-      }
-    };
-    try {
-      for (const it of p.items) {
-        const etags = b.etags?.[it.kind === p.kind ? 'main' : 'web'];
-        const parts = Math.max(1, Math.ceil(it.f.size / ctx.PART_SIZE));
-        if (!Array.isArray(etags) || etags.length !== parts || !etags.every((e) => typeof e === 'string' && e.length < 100)) {
-          await drop();
-          return json(res, 422, { error: 'The upload did not finish. Try again.' });
-        }
-        await ctx.r2.completeMultipart(it.f.key, it.f.uploadId, etags);
-        delete it.f.uploadId;
-        const size = await ctx.r2.head(it.f.key);
-        const head = await ctx.r2.firstBytes(it.f.key, 64 * 1024);
-        const type = ctx.fileType(head);
-        const label = ctx.KINDS[it.kind].label;
-        const problem = size !== it.f.size || type !== it.f.ext ? `That ${label} is not ${ctx.typeList(ctx.KINDS[it.kind])}.` : ctx.sizeProblem(it.kind, type, head);
-        if (problem) {
-          await drop();
-          return json(res, 422, { error: problem });
-        }
-      }
-      // Down to this box, over the old file: the main file first. It is renamed
-      // into place only once whole and readable, so a failure leaves the old one.
-      const [main, webItem] = p.items;
-      await ctx.bringDown(r, main.kind, main.f);
-      if (main.f.problem) {
-        await drop();
-        return json(res, 422, { error: `That ${ctx.KINDS[main.kind].label} could not be read. Try another file.` });
-      }
-      // The directory's web copy is a convenience: if it fails, go on without one.
-      if (webItem) {
-        try {
-          await ctx.bringDown(r, webItem.kind, webItem.f);
-          if (webItem.f.problem) throw new Error(webItem.f.problem);
-        } catch (e) {
-          console.error(`console replace ${r.id}: web copy dropped (${e.message})`);
-          await ctx.r2.delete(webItem.f.key).catch(() => {});
-          p.items.pop();
-        }
-      }
-    } catch (e) {
-      console.error(`console replace ${r.id} failed`, e.message);
-      await drop();
-      return json(res, 502, { error: 'The file could not be saved. Try again.' });
-    }
-    // Swap. The old R2 objects go; an old web copy that no longer matches the image goes too.
-    const old = [];
-    for (const it of p.items) {
-      if (r.files[it.kind]?.key && r.files[it.kind].key !== it.f.key) old.push(r.files[it.kind].key);
-      r.files[it.kind] = it.f;
-    }
-    const web = ctx.WEB_OF[p.kind];
-    if (web && !p.items.some((it) => it.kind === web) && r.files[web]) await ctx.removeFiles(r, [web]);
+    const p = ctx.swaps.peek(b.token);
+    const kind = p?.items?.[0]?.kind;
+    const etags = kind ? { [kind]: b.etags?.main, ...(ctx.WEB_OF[kind] ? { [ctx.WEB_OF[kind]]: b.etags?.web } : {}) } : {};
+    const had = kind && r.files[kind] ? 'replaced' : 'added';
+    const out = await ctx.swaps.complete(r, `admin:${email}`, b.token, etags);
+    if (out.status !== 200) return json(res, out.status, { error: out.error });
+    if (kind === 'photo') delete r.photoHidden; // a new headshot is meant to be seen
     Object.assign(r, { editedAt: new Date().toISOString(), editedBy: email });
     await ctx.save(r);
-    for (const key of old) await ctx.r2.delete(key).catch((e) => console.error(`console replace ${r.id}: old object`, e.message));
-    const had = old.length ? 'replaced' : 'added';
-    await audit(email, `${had} the ${ctx.KINDS[p.kind].label} of`, r, { kind: p.kind, bytes: p.items[0].f.storedSize });
+    await audit(email, `${had} the ${ctx.KINDS[kind].label} of`, r, { kind, bytes: r.files[kind]?.storedSize });
     return json(res, 200, { ok: true, had });
   }
 

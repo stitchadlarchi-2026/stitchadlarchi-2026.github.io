@@ -109,6 +109,9 @@ services:
       CONSOLE_ORIGIN: https://admin.stitchexhibition.com
       CONSOLE_MAIL_FROM: ${CONSOLE_MAIL_FROM:?set CONSOLE_MAIL_FROM in .env}
       RESEND_API_KEY: ${RESEND_API_KEY:?set RESEND_API_KEY in .env}
+      # Sender for the graduates' "edit your submission" codes (edit.mjs);
+      # falls back to CONSOLE_MAIL_FROM when empty.
+      EDIT_MAIL_FROM: ${EDIT_MAIL_FROM:-}
     volumes:
       - submissions-data:/data
       - submissions-files:/files
