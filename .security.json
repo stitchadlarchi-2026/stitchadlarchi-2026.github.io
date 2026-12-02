@@ -24,9 +24,10 @@
   "previous": "Lane A from 2026-09-29 to 2026-11-25, when the site took no input",
   "skill": "cybersecurity",
   "storage": "server volumes submissions-data and submissions-files; R2 bucket stitch-uploads (NCH account) until the deletion date",
-  "updated": "2026-11-27",
+  "updated": "2026-12-02",
   "public_routes": [
     "/_s/directory.json",
-    "/_s/media/<id>/(photo|posterWeb).jpg (edge-cached 5 min)"
+    "/_s/media/<id>/(photo|posterWeb).jpg (edge-cached 5 min)",
+    "/_s/edit/(code|verify|save|complete|media/<kind>) (graduate edits own submission: emailed code, in-memory token, back to review)"
   ]
 }

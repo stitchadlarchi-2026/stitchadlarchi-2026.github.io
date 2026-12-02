@@ -60,7 +60,7 @@ const routes = {
   '/_s/status': [19091, '/status'],
   '/_s/directory.json': [18081, '/directory.json'],
 };
-const prefixes = [['/_s/media/', 18081], ['/_s/review', 19091]];
+const prefixes = [['/_s/media/', 18081], ['/_s/review', 19091], ['/_s/edit/', 18081]];
 routes['/_s/ping'] = [18081, '/ping'];
 
 // The admin console, as nginx serves admin.stitchexhibition.com: everything to the console port.

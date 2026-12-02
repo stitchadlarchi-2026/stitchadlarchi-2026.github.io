@@ -156,6 +156,22 @@ the old object from R2. A file that fails any check is deleted and the old one s
 headshot is cropped to the black-and-white tile in the console, as on the form; a project image
 for someone in the directory gets a fresh web copy, and a stale one is removed.
 
+**Graduates editing their own submission (since 2026-12-02).** Under the form,
+"Already filled it out? Edit your submission" asks for the email given on the form and sends a
+six-digit code to it, only if a submission has that address; the answer is the same either
+way, so the page does not reveal who has submitted. The same rules as the console's codes:
+hashed, ten minutes, single use, five tries; three codes an hour per address and twenty
+requests per network in ten minutes. A correct code returns an edit token that the page holds
+in memory only (no cookie, no storage), good for an hour and for that one submission. The
+form then fills with their details, current headshot and images; saving checks every field
+exactly as the form's `/start` does (`readDetails` in `server.mjs`) and changes the same
+record in place. New files go through the same R2 upload, checks and swap as the console
+(`swap.mjs`); removed images are deleted here and in R2, and answering no to both questions
+removes every file and keeps only the name and email. **If anything the directory shows
+changes on an approved profile, it goes back to "waiting" for the committee**, so a graduate
+cannot put unreviewed content on the site. Every edit is in `audit.log` as the student and
+in the console's activity feed. Codes come from the same Resend send-only key.
+
 **Audit.** Every sign-in and every change (edit with before and after, approve, hide,
 image removed, submission deleted) is appended to `audit.log` on `submissions-data`, with
 who and when, and shown in the console's change log. It is deleted with everything else on

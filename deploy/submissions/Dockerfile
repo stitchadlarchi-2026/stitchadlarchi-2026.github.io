@@ -3,7 +3,7 @@
 FROM node:22-alpine
 
 WORKDIR /app
-COPY server.mjs metadata.mjs r2.mjs zip.mjs console.mjs ./
+COPY server.mjs metadata.mjs r2.mjs zip.mjs console.mjs edit.mjs swap.mjs ./
 COPY console ./console
 
 # The volumes mount here: /data for records and headshots (backed up nightly),

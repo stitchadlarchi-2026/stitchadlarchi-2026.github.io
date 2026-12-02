@@ -69,6 +69,8 @@ import { PngStrip, strip } from './metadata.mjs';
 import { R2 } from './r2.mjs';
 import { ZipStream, crc32, workbook } from './zip.mjs';
 import { startConsole } from './console.mjs';
+import { createEdit } from './edit.mjs';
+import { createSwaps } from './swap.mjs';
 
 const FORM_PORT = Number(process.env.FORM_PORT ?? 8081);
 const ADMIN_PORT = Number(process.env.ADMIN_PORT ?? 9091);
@@ -482,37 +484,14 @@ async function start(req, res) {
     return json(res, 403, { error: 'We could not confirm you are not a robot. Please reload the page and try again.' });
   }
 
-  const name = oneLine(body.name, LIMITS.name);
-  const email = emailAddress(body.email);
-  const problems = {};
-  if (name.split(' ').filter(Boolean).length < 2) problems.name = 'Please give your full name, first and last.';
-  if (!email) problems.email = 'Please give an email address we can reach you on.';
-  if (typeof body.exhibit !== 'boolean') problems.exhibit = 'Please answer yes or no.';
-  if (typeof body.directory !== 'boolean') problems.directory = 'Please answer yes or no.';
-  const exhibit = body.exhibit === true;
-  const listed = body.directory === true;
+  const { values, problems } = readDetails(body);
+  const { name, email, exhibit, listed, degree, linkedin, instagram, website, from, title, overview } = values;
 
   // No to both: nothing else is asked or kept. The record says they answered.
   if (!exhibit && !listed) {
     if (Object.keys(problems).length) return json(res, 422, { error: 'Some fields need another look.', fields: problems });
     return declined(res, { name, email });
   }
-
-  const from = oneLine(body.from, LIMITS.from);
-  const degree = oneLine(body.degree, LIMITS.degree);
-  const title = oneLine(body.title, LIMITS.title);
-  const overview = clean(body.overview, LIMITS.overview);
-  const linkedin = linkedinUrl(body.linkedin);
-  const instagram = instagramUrl(body.instagram);
-  const website = websiteUrl(body.website);
-  if (!degree || degree === 'other') problems.degree = 'Please choose your degree.';
-  if (linkedin === null) problems.linkedin = 'That does not look like a LinkedIn link.';
-  if (instagram === null) problems.instagram = 'That does not look like an Instagram handle or link.';
-  if (website === null) problems.website = 'That does not look like a web address.';
-  if (!title) problems.title = 'Please give your project a title.';
-  if (overview.length < 20) problems.overview = 'Please write a short overview of your project.';
-  else if (overview.split(/\s+/).filter(Boolean).length > MAX_WORDS) problems.overview = `Please keep it to ${MAX_WORDS} words or fewer.`;
-  if (body.consent !== true) problems.consent = 'Please tick the box to agree to how your details are used.';
 
   const files = {};
   for (const [kind, spec] of Object.entries(KINDS)) {
@@ -550,6 +529,40 @@ async function start(req, res) {
     reserving.count -= 1;
     reserving.bytes -= wanted;
   }
+}
+
+/**
+ * The form's details, checked: what the form's /start and the "edit your
+ * submission" flow both accept. With no to both questions only the name and
+ * email are read; nothing else is asked or kept.
+ */
+function readDetails(body) {
+  const problems = {};
+  const name = oneLine(body.name, LIMITS.name);
+  const email = emailAddress(body.email);
+  if (name.split(' ').filter(Boolean).length < 2) problems.name = 'Please give your full name, first and last.';
+  if (!email) problems.email = 'Please give an email address we can reach you on.';
+  if (typeof body.exhibit !== 'boolean') problems.exhibit = 'Please answer yes or no.';
+  if (typeof body.directory !== 'boolean') problems.directory = 'Please answer yes or no.';
+  const exhibit = body.exhibit === true;
+  const listed = body.directory === true;
+  if (!exhibit && !listed) return { values: { name, email, exhibit, listed }, problems, declined: true };
+  const from = oneLine(body.from, LIMITS.from);
+  const degree = oneLine(body.degree, LIMITS.degree);
+  const title = oneLine(body.title, LIMITS.title);
+  const overview = clean(body.overview, LIMITS.overview);
+  const linkedin = linkedinUrl(body.linkedin);
+  const instagram = instagramUrl(body.instagram);
+  const website = websiteUrl(body.website);
+  if (!degree || degree === 'other') problems.degree = 'Please choose your degree.';
+  if (linkedin === null) problems.linkedin = 'That does not look like a LinkedIn link.';
+  if (instagram === null) problems.instagram = 'That does not look like an Instagram handle or link.';
+  if (website === null) problems.website = 'That does not look like a web address.';
+  if (!title) problems.title = 'Please give your project a title.';
+  if (overview.length < 20) problems.overview = 'Please write a short overview of your project.';
+  else if (overview.split(/\s+/).filter(Boolean).length > MAX_WORDS) problems.overview = `Please keep it to ${MAX_WORDS} words or fewer.`;
+  if (body.consent !== true) problems.consent = 'Please tick the box to agree to how your details are used.';
+  return { values: { name, email, exhibit, listed, degree, linkedin: linkedin ?? '', instagram: instagram ?? '', website: website ?? '', from, title, overview }, problems, declined: false };
 }
 
 const newId = (at) => `${at.replace(/[-:.TZ]/g, '')}-${randomBytes(4).toString('hex')}`;
@@ -1305,8 +1318,19 @@ function authorised(req) {
 
 // ---------------------------------------------------------------- servers
 
+/** "Edit your submission" (edit.mjs), set up below once everything it uses exists. */
+let edit = null;
+
 const formServer = createServer((req, res) => {
   const path = (req.url ?? '').split('?')[0];
+  if (path.startsWith('/edit/') && edit) {
+    return void edit.route(req, res, path, json, (r) => readJson(r)).catch((e) => {
+      if (e.status === 413 || e.status === 400) return json(res, e.status, { error: 'That could not be read. Please try again.' });
+      console.error(`${path} failed`, e);
+      if (!res.headersSent) json(res, 500, { error: 'Something went wrong. Please try again.' });
+      else res.destroy();
+    });
+  }
   if (req.method === 'GET') {
     return void publicGet(req, res, path).catch((e) => {
       console.error(`${path} failed`, e.message);
@@ -1402,6 +1426,25 @@ every(60 * 1000, async () => {
   for (const [k, v] of presence) if (now - v.at > PRESENCE_MS) presence.delete(k);
 }, 'presence');
 
+// Replacing a stored submission's files in place, for the console and for "edit your submission".
+const swaps = r2
+  ? createSwaps({ r2, PART_SIZE, MIME, EXT_OF_MIME, KINDS, IMAGES, WEB_OF, fileType, sizeProblem, typeList, bringDown, removeFiles, save })
+  : null;
+if (swaps) {
+  edit = createEdit(
+    {
+      DATA, records, all, usable, IMAGES, WEB_OF, fingerprint, mask, removeFiles, save, sendFile, readDetails, swaps, closed, activity,
+      approvals: () => approvals, decide: setDecision, check: { email: emailAddress },
+    },
+    {
+      mailFrom: process.env.EDIT_MAIL_FROM || process.env.CONSOLE_MAIL_FROM || '',
+      resendKey: process.env.RESEND_API_KEY ?? '',
+      logCodes: process.env.DEV_LOG_CODES === '1',
+      site: process.env.SITE_URL ?? 'https://stitchexhibition.com',
+    },
+  );
+}
+
 if (process.env.CONSOLE_PORT && process.env.CONSOLE_EMAILS) {
   await startConsole(
     {
@@ -1411,7 +1454,7 @@ if (process.env.CONSOLE_PORT && process.env.CONSOLE_EMAILS) {
       USAGE_URL: process.env.USAGE_URL ?? 'http://usage:9090/usage',
       check: { email: emailAddress, linkedin: linkedinUrl, instagram: instagramUrl, website: websiteUrl, line: oneLine, text: clean },
       // For an admin replacing a file: the same R2 upload, checks and transfer as the form.
-      r2, PART_SIZE, MIME, EXT_OF_MIME, fileType, sizeProblem, typeList, bringDown,
+      swaps: swaps ?? { REPLACEABLE: ['photo', ...IMAGES], start: async () => ({ status: 503, error: 'Uploads are not set up on this server.' }), complete: async () => ({ status: 503, error: 'Uploads are not set up.' }), peek: () => null },
     },
     {
       port: Number(process.env.CONSOLE_PORT),
