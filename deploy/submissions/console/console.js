@@ -228,7 +228,8 @@
     const photo = s.files.photo;
     figs.push(el("figure", {},
       photo && photo.viewable ? el("img", { src: "/api/media/" + s.id + "/photo?v=" + (photo.size || 0), alt: "Headshot of " + s.name }) : el("div", { class: "noimg", text: photo ? (photo.problem || "Still coming down") : "No headshot" }),
-      el("figcaption", { text: "Headshot" }),
+      el("figcaption", { text: s.photoHidden ? "Headshot · hidden on the website" : "Headshot" }),
+      photo ? el("button", { type: "button", class: "link", text: s.photoHidden ? "Show on website" : "Hide on website", onclick: () => hidePhoto(!s.photoHidden) }) : null,
       s.state === "stored" ? el("button", { type: "button", class: "link", text: photo ? "Replace" : "Add headshot", onclick: () => pickPhoto() }) : null,
       photo ? el("button", { type: "button", class: "link", text: "Remove", "data-photo": "1", onclick: (e) => removePhoto(e.currentTarget) }) : null,
     ));
@@ -324,6 +325,10 @@
       await loadSubs();
     } catch { say("That did not work. Check your connection."); }
   });
+  async function hidePhoto(hide) {
+    try { await api("PATCH", "/api/submissions/" + current.id, { photoHidden: hide }); say(hide ? "Headshot hidden. They stay in the directory with a blank tile." : "Headshot shown on the website again.", true); await loadSubs(); }
+    catch (err) { if (!err.quiet) say(err.message); }
+  }
   async function removePhoto(btn) {
     if (btn.dataset.armed !== "1") { btn.dataset.armed = "1"; btn.textContent = "Remove for good?"; setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.textContent = "Remove"; } }, 4000); return; }
     try { await api("DELETE", "/api/submissions/" + current.id + "/files/photo"); say("Headshot removed. Without one, they are not shown in the Student Directory.", true); await loadSubs(); }

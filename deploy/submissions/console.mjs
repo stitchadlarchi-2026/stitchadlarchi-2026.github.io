@@ -38,7 +38,7 @@ const IP_PER_10_MIN = 20;
 const COOKIE = 'stitch_admin';
 
 /** Fields an admin may change, and how each is checked: the same rules as the form. */
-const EDITABLE = ['name', 'email', 'exhibit', 'listed', 'degree', 'title', 'overview', 'linkedin', 'instagram', 'website', 'from'];
+const EDITABLE = ['name', 'email', 'exhibit', 'listed', 'photoHidden', 'degree', 'title', 'overview', 'linkedin', 'instagram', 'website', 'from'];
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
@@ -184,6 +184,7 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
       decision: ctx.approvals()[r.id] ?? null,
       latest: latestIds.has(r.id),
       status: statusById.get(r.id) ?? null,
+      photoHidden: !!r.photoHidden,
       editedAt: r.editedAt ?? null, editedBy: r.editedBy ?? null,
       files,
     };
@@ -362,7 +363,7 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
         for (const key of EDITABLE) {
           if (!(key in b)) continue;
           let v = b[key];
-          if (key === 'exhibit' || key === 'listed') {
+          if (key === 'exhibit' || key === 'listed' || key === 'photoHidden') {
             if (typeof v !== 'boolean') { problems[key] = 'Yes or no.'; continue; }
           } else if (key === 'email') {
             v = ctx.check.email(v);
@@ -377,7 +378,7 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
             v = ctx.check.line(v, ctx.LIMITS[key] ?? 150);
             if (key === 'name' && v.split(' ').filter(Boolean).length < 2) { problems.name = 'A first and last name.'; continue; }
           }
-          const old = key === 'exhibit' ? r.exhibit !== false : key === 'listed' ? !!r.listed : (r[key] ?? '');
+          const old = key === 'exhibit' ? r.exhibit !== false : key === 'listed' || key === 'photoHidden' ? !!r[key] : (r[key] ?? '');
           if (old !== v) {
             before[key] = old;
             after[key] = v;
