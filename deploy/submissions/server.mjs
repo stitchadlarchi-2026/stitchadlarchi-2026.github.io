@@ -1161,6 +1161,35 @@ async function removeFiles(r, kinds) {
   await save(r);
 }
 
+/**
+ * Put a headshot tile on a submission from the admin console: a 600 x 800
+ * JPEG the console's browser has already cropped and turned black and white.
+ * Checked like the form's, stripped of metadata, written beside its name and
+ * renamed into place. A headshot it replaces is removed here and from R2.
+ */
+async function putPhoto(r, buf) {
+  if (fileType(buf) !== 'jpg') return 'That is not a JPEG.';
+  if (buf.length > KINDS.photo.types.jpg) return 'That headshot is too large.';
+  const wrong = sizeProblem('photo', 'jpg', buf);
+  if (wrong) return 'The headshot must be a 600 x 800 tile.';
+  let clean;
+  try {
+    clean = strip(buf, 'jpg');
+  } catch {
+    return 'That headshot could not be read.';
+  }
+  const old = r.files.photo;
+  if (old?.key) await r2?.delete(old.key).catch((e) => console.error(`replace ${r.id} photo: R2`, e.message));
+  const final = `${r.id}.photo.jpg`;
+  const tmp = join(DATA, `.${final}.${randomBytes(4).toString('hex')}.part`);
+  await writeFile(tmp, clean);
+  await rename(tmp, join(DATA, final));
+  if (old?.file && old.file !== final) await rm(join(DATA, old.file), { force: true });
+  r.files.photo = { ext: 'jpg', size: clean.length, storedSize: clean.length, crc: crc32(clean), file: final, stored: true, completed: true, byAdmin: true };
+  await save(r);
+  return '';
+}
+
 /** Delete a submission entirely: its files here and in R2, its record, its decision. */
 async function forget(r) {
   await removeFiles(r, Object.keys(r.files ?? {}));
@@ -1405,7 +1434,7 @@ if (process.env.CONSOLE_PORT && process.env.CONSOLE_EMAILS) {
   await startConsole(
     {
       DATA, records, all, save, profiles, latestStored, usable, statusReport, KINDS, IMAGES, WEB_OF, LIMITS, MAX_WORDS,
-      approvals: () => approvals, decide: setDecision, removeFiles, forget, sendFile, exportMain, exportImages, fileSafe,
+      approvals: () => approvals, decide: setDecision, removeFiles, putPhoto, forget, sendFile, exportMain, exportImages, fileSafe,
       fingerprint, mask, presence, PRESENCE_MS, activity, recent: () => events.slice().reverse(), version: () => changes,
       USAGE_URL: process.env.USAGE_URL ?? 'http://usage:9090/usage',
       check: { email: emailAddress, linkedin: linkedinUrl, instagram: instagramUrl, website: websiteUrl, line: oneLine, text: clean },

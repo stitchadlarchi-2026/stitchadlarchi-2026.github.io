@@ -12,8 +12,8 @@
  * Signed in, the console shows who is on the site right now (from the page's
  * heartbeat, see deploy/usage/beacon.js), what the upload pipeline is doing,
  * and every submission, and lets an admin edit a submission's fields, approve
- * or hide it in the Student Directory, remove one of its images, or delete it
- * outright. Every change is written to an audit log on the data volume, with
+ * or hide it in the Student Directory, remove one of its images, remove or
+ * replace its headshot, or delete it outright. Every change is written to an audit log on the data volume, with
  * who made it and what it was before. Every request that changes anything
  * must come from the console's own origin and carry a custom header, on top of
  * the SameSite cookie.
@@ -106,6 +106,22 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
     res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
     res.end(JSON.stringify(body));
   };
+  /** A request's bytes as they are, up to max. */
+  function raw(req, max) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let n = 0;
+      req.on('data', (c) => {
+        n += c.length;
+        if (n > max) {
+          reject(Object.assign(new Error('too large'), { status: 413 }));
+          req.destroy();
+        } else chunks.push(c);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', reject);
+    });
+  }
   function body(req, max = 16 * 1024) {
     return new Promise((resolve, reject) => {
       let size = 0;
@@ -311,6 +327,22 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
         const before = ctx.approvals()[r.id] ?? null;
         await ctx.decide(r.id, one[2] === 'clear' ? null : one[2]);
         await audit(email, one[2] === 'approve' ? 'approved' : one[2] === 'hide' ? 'hid' : 'reset review of', r, { before });
+        return json(res, 200, { ok: true });
+      }
+
+      if (one[3] === 'photo' && req.method === 'DELETE') {
+        if (!r.files.photo) return json(res, 404, { error: 'There is no headshot.' });
+        await ctx.removeFiles(r, ['photo']);
+        await audit(email, 'removed the headshot from', r, {});
+        return json(res, 200, { ok: true });
+      }
+
+      if (one[3] === 'photo' && req.method === 'PUT') {
+        if (r.state !== 'stored') return json(res, 409, { error: 'Only a saved submission can take a headshot.' });
+        const buf = await raw(req, 4 * 1024 * 1024);
+        const wrong = await ctx.putPhoto(r, buf);
+        if (wrong) return json(res, 422, { error: wrong });
+        await audit(email, 'added a headshot to', r, {});
         return json(res, 200, { ok: true });
       }
 

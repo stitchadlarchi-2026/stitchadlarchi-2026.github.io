@@ -226,7 +226,12 @@
     // Files
     const figs = [];
     const photo = s.files.photo;
-    figs.push(el("figure", {}, photo && photo.viewable ? el("img", { src: "/api/media/" + s.id + "/photo", alt: "Headshot of " + s.name }) : el("div", { class: "noimg", text: photo ? (photo.problem || "Still coming down") : "No headshot" }), el("figcaption", { text: "Headshot" })));
+    figs.push(el("figure", {},
+      photo && photo.viewable ? el("img", { src: "/api/media/" + s.id + "/photo?v=" + (photo.size || 0), alt: "Headshot of " + s.name }) : el("div", { class: "noimg", text: photo ? (photo.problem || "Still coming down") : "No headshot" }),
+      el("figcaption", { text: "Headshot" }),
+      s.state === "stored" ? el("button", { type: "button", class: "link", text: photo ? "Replace" : "Add headshot", onclick: () => pickPhoto() }) : null,
+      photo ? el("button", { type: "button", class: "link", text: "Remove", "data-photo": "1", onclick: (e) => removePhoto(e.currentTarget) }) : null,
+    ));
     for (const [k, web, label] of IMAGES) {
       const f = s.files[k];
       if (!f) continue;
@@ -286,6 +291,45 @@
     try { await api("DELETE", "/api/submissions/" + current.id + "/files/" + kind); say(label + " removed.", true); await loadSubs(); }
     catch (err) { if (!err.quiet) say(err.message); }
   }
+  // Headshots: any photo becomes a 600 x 800 black-and-white tile here, cropped
+  // to fill from the centre, the same tile the form makes. Only the tile is sent.
+  const photoPick = el("input", { type: "file", accept: "image/jpeg,image/png,image/webp", hidden: true });
+  document.body.append(photoPick);
+  function pickPhoto() { photoPick.value = ""; photoPick.click(); }
+  async function toTile(file) {
+    const bmp = await createImageBitmap(file);
+    const W = 600, H = 800, sc = Math.max(W / bmp.width, H / bmp.height);
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, W, H);
+    g.drawImage(bmp, (W - bmp.width * sc) / 2, (H - bmp.height * sc) / 2, bmp.width * sc, bmp.height * sc);
+    const img = g.getImageData(0, 0, W, H), p = img.data;
+    for (let i = 0; i < p.length; i += 4) { const y = Math.round(0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2]); p[i] = p[i + 1] = p[i + 2] = y; }
+    g.putImageData(img, 0, 0);
+    return new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
+  }
+  photoPick.addEventListener("change", async () => {
+    const f = photoPick.files[0];
+    if (!f || !current) return;
+    let blob;
+    try { blob = await toTile(f); } catch { say("That photo could not be opened. Choose a JPG, PNG or WebP."); return; }
+    if (!blob) { say("That photo could not be cropped in this browser."); return; }
+    say("Uploading headshot…", true);
+    try {
+      const res = await fetch("/api/submissions/" + current.id + "/files/photo", { method: "PUT", credentials: "same-origin", headers: { "x-stitch": "1", "content-type": "image/jpeg" }, body: blob });
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 401) { showSignin(); return; }
+      if (!res.ok) { say(d.error || "That did not work."); return; }
+      say("Headshot saved.", true);
+      await loadSubs();
+    } catch { say("That did not work. Check your connection."); }
+  });
+  async function removePhoto(btn) {
+    if (btn.dataset.armed !== "1") { btn.dataset.armed = "1"; btn.textContent = "Remove for good?"; setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.textContent = "Remove"; } }, 4000); return; }
+    try { await api("DELETE", "/api/submissions/" + current.id + "/files/photo"); say("Headshot removed. Without one, they are not shown in the Student Directory.", true); await loadSubs(); }
+    catch (err) { if (!err.quiet) say(err.message); }
+  }
+
   $("dDelete").addEventListener("click", async () => {
     if ($("dConfirm").value !== current.name) { say("Type the name exactly as shown to delete."); $("dConfirm").focus(); return; }
     try { await api("DELETE", "/api/submissions/" + current.id, { confirm: $("dConfirm").value }); $("drawer").close(); await loadSubs(); }
