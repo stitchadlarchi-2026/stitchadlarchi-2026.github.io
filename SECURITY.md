@@ -131,10 +131,15 @@ must apply the edits; nginx serves it on its own `server_name`, through the same
 not reveal who may sign in. A code is six digits from `crypto.randomInt`, held only as a
 SHA-256, valid ten minutes and once, and dies after five wrong tries. Each address can be
 sent five codes an hour, and each network can make twenty sign-in requests in ten minutes.
-The mail goes through Resend with NCH's **send-only** key (it cannot read mail, list keys
-or change domains), from NCH's verified sending address; both are in `.env` as
-`RESEND_API_KEY` and `CONSOLE_MAIL_FROM`. NCH runs this infrastructure, so this is NCH's
-own key, not another client's.
+The mail goes through NCH's Resend account from STITCH's own domain (since 2026-12-02):
+`admin@stitchexhibition.com` for these codes and `hello@stitchexhibition.com` for graduates'
+edit codes (`CONSOLE_MAIL_FROM`, `EDIT_MAIL_FROM`). `stitchexhibition.com` is verified in Resend
+with DKIM, SPF on the `send` return-path subdomain, and a monitoring DMARC record
+(`p=none`, reports to the STITCH Gmail), all on Cloudflare DNS, not proxied. The service's
+`RESEND_API_KEY` is a **send-only key scoped to that one domain** (Resend key
+"stitch-exhibition (send only)"): it cannot send as any other domain, read mail, list keys or
+change domains. The full-access key that set it up is NCH's, in `shared.env` only, never in
+a service.
 
 **Sessions.** A 32-byte random token in a cookie that is `HttpOnly`, `Secure`,
 `SameSite=Strict` and host-only on the admin host, so the public site never sees it. The
