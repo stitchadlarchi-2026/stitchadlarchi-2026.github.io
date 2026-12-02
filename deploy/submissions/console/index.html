@@ -102,6 +102,8 @@
     </header>
 
     <div class="media" id="dMedia"></div>
+    <input type="file" id="dFile" hidden>
+    <div class="upbar" id="dUp" hidden><span id="dUpFill"></span></div>
 
     <div class="review" id="dReview"></div>
 
@@ -133,6 +135,18 @@
       <button type="button" class="btn red" id="dDelete">[ Delete for good ]</button>
     </details>
   </form>
+</dialog>
+
+<!-- Headshot crop: the same 600 x 800 black-and-white tile the form makes -->
+<dialog class="cropper" id="crop" aria-labelledby="cropTitle">
+  <h2 id="cropTitle">Fit the headshot</h2>
+  <p class="hint">Drag to move it, zoom with the slider or the scroll wheel. It is saved as a 600 × 800 black-and-white tile.</p>
+  <canvas id="cropCanvas" width="600" height="800" tabindex="0" aria-label="Headshot crop preview. Arrow keys move the photo."></canvas>
+  <label class="zoom">Zoom <input id="cropZoom" type="range" min="0" max="100" value="0"></label>
+  <div class="actions">
+    <button type="button" class="btn" id="cropOk">[ Use this crop ]</button>
+    <button type="button" class="link" id="cropCancel">Cancel</button>
+  </div>
 </dialog>
 </body>
 </html>

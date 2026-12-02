@@ -225,19 +225,28 @@
     original = read();
     // Files
     const figs = [];
+    const canSwap = s.state === "stored";
+    const fresh = "?v=" + (s.editedAt || s.completedAt || "");   // a replaced file shows at once
     const photo = s.files.photo;
-    figs.push(el("figure", {}, photo && photo.viewable ? el("img", { src: "/api/media/" + s.id + "/photo", alt: "Headshot of " + s.name }) : el("div", { class: "noimg", text: photo ? (photo.problem || "Still coming down") : "No headshot" }), el("figcaption", { text: "Headshot" })));
+    figs.push(el("figure", {},
+      photo && photo.viewable ? el("img", { src: "/api/media/" + s.id + "/photo" + fresh, alt: "Headshot of " + s.name }) : el("div", { class: "noimg", text: photo ? (photo.problem || "Still coming down") : "No headshot" }),
+      el("figcaption", { text: "Headshot" }),
+      canSwap ? el("button", { type: "button", class: "link swap", text: photo ? "Replace" : "Upload headshot", onclick: () => pick("photo") }) : null,
+    ));
     for (const [k, web, label] of IMAGES) {
       const f = s.files[k];
       if (!f) continue;
       const w = s.files[web];
       figs.push(el("figure", {},
-        w && w.viewable ? el("img", { class: "wide", src: "/api/media/" + s.id + "/" + web, alt: label + " of " + s.name }) : el("div", { class: "noimg", text: f.problem || (f.stored ? "No web copy" : "Still coming down") }),
+        w && w.viewable ? el("img", { class: "wide", src: "/api/media/" + s.id + "/" + web + fresh, alt: label + " of " + s.name }) : el("div", { class: "noimg", text: f.problem || (f.stored ? "No web copy" : "Still coming down") }),
         el("figcaption", {}, label + (f.size ? " · " + (f.size / 1048576).toFixed(1) + " MB" : "")),
         f.viewable ? el("a", { href: "/api/media/" + s.id + "/" + k, text: "Download PNG" }) : null,
+        canSwap ? el("button", { type: "button", class: "link swap", text: "Replace", onclick: () => pick(k) }) : null,
         el("button", { type: "button", class: "link", text: "Remove", onclick: () => removeImage(k, label) }),
       ));
     }
+    const free = IMAGES.find(([k]) => !s.files[k]);
+    if (canSwap && free) figs.push(el("figure", {}, el("button", { type: "button", class: "add", text: "+ Add " + free[2].toLowerCase(), onclick: () => pick(free[0]) }), el("figcaption", { text: "PNG, up to 250 MB" })));
     $("dMedia").replaceChildren(...(s.declined ? [el("p", { class: "hint", text: "Said no to exhibiting and to the directory, so nothing else was asked." })] : figs));
     // Review
     const rv = [];
@@ -279,6 +288,164 @@
     try { await api("POST", "/api/submissions/" + current.id + "/" + action); say(action === "approve" ? "Approved." : action === "hide" ? "Hidden." : "Back to waiting.", true); await loadSubs(); }
     catch (err) { if (!err.quiet) say(err.message); }
   }
+  // ------------------------------------------------------------ add or replace a file
+  // The browser uploads straight to R2 under a new key; the server checks it,
+  // brings it down and only then swaps it in and deletes the old one.
+  let uploading = false;
+  const LABEL = { photo: "Headshot", poster: "Image 1", poster2: "Image 2", poster3: "Image 3" };
+  function pick(kind) {
+    if (uploading) return;
+    const input = $("dFile");
+    input.accept = kind === "photo" ? "image/jpeg,image/png,image/webp" : "image/png,.png";
+    input.dataset.kind = kind;
+    input.value = "";
+    input.click();
+  }
+  $("dFile").addEventListener("change", async () => {
+    const file = $("dFile").files[0], kind = $("dFile").dataset.kind;
+    if (!file || !current) return;
+    if (kind === "photo") return cropHeadshot(file);
+    if (!(await isPng(file))) { say("Project images must be PNG files."); return; }
+    if (file.size > 250 * 1048576) { say("That image is over 250 MB."); return; }
+    say("Preparing…", true);
+    const web = current.listed ? await webCopy(file) : null;
+    await upload(kind, file, web);
+  });
+  async function isPng(file) {
+    const b = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    return [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((v, i) => b[i] === v);
+  }
+  // The Student Directory's copy, as the form makes it: a JPEG, 2400 px on the long side.
+  async function webCopy(file) {
+    try {
+      let bmp;
+      try { bmp = await createImageBitmap(file); } catch { return null; }
+      const k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      const g = c.getContext("2d");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(bmp, 0, 0, c.width, c.height);
+      bmp.close?.();
+      return await new Promise((r) => c.toBlob(r, "image/jpeg", 0.88));
+    } catch { return null; }
+  }
+  function putPart(url, blob, onProgress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", url);
+      xhr.upload.onprogress = (e) => onProgress(e.loaded);
+      xhr.onload = () => { const etag = xhr.getResponseHeader("ETag"); xhr.status < 300 && etag ? resolve(etag) : reject(Object.assign(new Error("part " + xhr.status), { status: xhr.status })); };
+      xhr.onerror = () => reject(new Error("network"));
+      xhr.send(blob);
+    });
+  }
+  async function upload(kind, file, web) {
+    const id = current.id, label = LABEL[kind];
+    uploading = true;
+    $("dMedia").setAttribute("aria-busy", "true");
+    $("dUp").hidden = false; $("dUpFill").style.width = "0%";
+    try {
+      const plan = await api("POST", "/api/submissions/" + id + "/replace/start", {
+        kind, file: { size: file.size, type: file.type || (kind === "photo" ? "image/jpeg" : "image/png") },
+        web: web ? { size: web.size, type: "image/jpeg" } : undefined,
+      });
+      const blobs = { main: file, web };
+      const jobs = [];
+      for (const [which, { urls }] of Object.entries(plan.files)) urls.forEach((url, i) => jobs.push({ which, i, url, blob: blobs[which].slice(i * plan.partSize, (i + 1) * plan.partSize) }));
+      const total = jobs.reduce((n, j) => n + j.blob.size, 0), loaded = new Map();
+      const etags = Object.fromEntries(Object.keys(plan.files).map((k) => [k, []]));
+      const show = () => { let n = 0; loaded.forEach((v) => (n += v)); const pct = Math.min(100, Math.floor((n / total) * 100)); $("dUpFill").style.width = pct + "%"; say("Uploading " + label.toLowerCase() + ": " + pct + "%", true); };
+      let next = 0;
+      await Promise.all(Array.from({ length: Math.min(4, jobs.length) }, async () => {
+        while (next < jobs.length) {
+          const job = jobs[next++];
+          for (let attempt = 0; ; attempt++) {
+            try { etags[job.which][job.i] = await putPart(job.url, job.blob, (l) => { loaded.set(job, l); show(); }); break; }
+            catch (e) { loaded.set(job, 0); if (e.status === 403 || attempt >= 4) throw e; await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt)); }
+          }
+        }
+      }));
+      say("Checking and saving…", true);
+      const done = await api("POST", "/api/submissions/" + id + "/replace/complete", { token: plan.token, etags });
+      say(label + (done.had === "added" ? " added." : " replaced.") + (kind !== "photo" && current.listed && !web ? " (No directory copy could be made in this browser.)" : ""), true);
+      await loadSubs();
+    } catch (err) {
+      if (!err.quiet) say(err.status ? err.message : "The upload stopped. Check your connection and try again.");
+    } finally {
+      uploading = false;
+      $("dMedia").removeAttribute("aria-busy");
+      $("dUp").hidden = true;
+    }
+  }
+
+  // The crop window: drag, zoom (slider, wheel, pinch), arrow keys.
+  const crop = { canvas: $("cropCanvas"), bmp: null, s: 1, min: 1, max: 1, x: 0, y: 0 };
+  const TW = 600, TH = 800;
+  function draw() {
+    const g = crop.canvas.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, TW, TH);
+    if (crop.bmp) g.drawImage(crop.bmp, crop.x, crop.y, crop.bmp.width * crop.s, crop.bmp.height * crop.s);
+  }
+  function clamp() {
+    crop.x = Math.min(0, Math.max(TW - crop.bmp.width * crop.s, crop.x));
+    crop.y = Math.min(0, Math.max(TH - crop.bmp.height * crop.s, crop.y));
+  }
+  function zoomTo(z, cx = TW / 2, cy = TH / 2) {
+    z = Math.min(crop.max, Math.max(crop.min, z));
+    crop.x = cx - (cx - crop.x) * (z / crop.s); crop.y = cy - (cy - crop.y) * (z / crop.s); crop.s = z;
+    clamp();
+    $("cropZoom").value = crop.max > crop.min ? Math.round((Math.log(z / crop.min) / Math.log(crop.max / crop.min)) * 100) : 0;
+    draw();
+  }
+  async function cropHeadshot(file) {
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch { say("That photo could not be opened. Choose a JPG, PNG or WebP."); return; }
+    crop.bmp?.close?.();
+    crop.bmp = bmp;
+    crop.min = Math.max(TW / bmp.width, TH / bmp.height);
+    crop.max = Math.max(crop.min * 4, 1);
+    crop.s = crop.min; crop.x = (TW - bmp.width * crop.s) / 2; crop.y = (TH - bmp.height * crop.s) / 2;
+    $("cropZoom").value = 0;
+    draw();
+    $("crop").showModal();
+    crop.canvas.focus();
+  }
+  $("cropZoom").addEventListener("input", () => zoomTo(crop.min * Math.pow(crop.max / crop.min, $("cropZoom").value / 100)));
+  const pts = new Map(); let pinch = null;
+  const toTile = (e) => { const r = crop.canvas.getBoundingClientRect(); return { x: ((e.clientX - r.left) * TW) / r.width, y: ((e.clientY - r.top) * TH) / r.height }; };
+  crop.canvas.addEventListener("pointerdown", (e) => { crop.canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, toTile(e)); pinch = null; });
+  crop.canvas.addEventListener("pointermove", (e) => {
+    if (!pts.has(e.pointerId) || !crop.bmp) return;
+    const now = toTile(e), before = pts.get(e.pointerId);
+    pts.set(e.pointerId, now);
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch) zoomTo((crop.s * d) / pinch, (a.x + b.x) / 2, (a.y + b.y) / 2); pinch = d; return; }
+    crop.x += now.x - before.x; crop.y += now.y - before.y; clamp(); draw();
+  });
+  for (const ev of ["pointerup", "pointercancel"]) crop.canvas.addEventListener(ev, (e) => { pts.delete(e.pointerId); pinch = null; });
+  crop.canvas.addEventListener("wheel", (e) => { e.preventDefault(); const p = toTile(e); zoomTo(crop.s * Math.exp(-e.deltaY * 0.0015), p.x, p.y); }, { passive: false });
+  crop.canvas.addEventListener("keydown", (e) => {
+    const m = { ArrowLeft: [10, 0], ArrowRight: [-10, 0], ArrowUp: [0, 10], ArrowDown: [0, -10] }[e.key];
+    if (m) { crop.x += m[0]; crop.y += m[1]; clamp(); draw(); e.preventDefault(); }
+    else if (e.key === "+" || e.key === "=") zoomTo(crop.s * 1.1);
+    else if (e.key === "-") zoomTo(crop.s / 1.1);
+  });
+  $("cropCancel").addEventListener("click", () => $("crop").close());
+  $("cropOk").addEventListener("click", async () => {
+    const c = document.createElement("canvas");
+    c.width = TW; c.height = TH;
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, TW, TH);
+    g.drawImage(crop.bmp, crop.x, crop.y, crop.bmp.width * crop.s, crop.bmp.height * crop.s);
+    const img = g.getImageData(0, 0, TW, TH), p = img.data;
+    for (let i = 0; i < p.length; i += 4) p[i] = p[i + 1] = p[i + 2] = Math.round(0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2]);
+    g.putImageData(img, 0, 0);
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.92));
+    $("crop").close();
+    if (!blob) { say("This browser could not crop the photo. Try another browser."); return; }
+    await upload("photo", new File([blob], "headshot.jpg", { type: "image/jpeg" }));
+  });
+
   async function removeImage(kind, label) {
     const fig = [...$("dMedia").querySelectorAll("figure")].find((f) => f.textContent.includes(label));
     const btn = fig && [...fig.querySelectorAll("button")].find((b) => b.textContent.startsWith("Remove"));
@@ -292,8 +459,8 @@
     catch (err) { if (!err.quiet) say(err.message); }
   });
   const UNSAVED = "You have unsaved edits. Save them, or press Undo my edits, then close.";
-  $("dClose").addEventListener("click", () => { if (dirty()) say(UNSAVED); else $("drawer").close(); });
-  $("drawer").addEventListener("cancel", (e) => { if (dirty()) { e.preventDefault(); say(UNSAVED); } });
+  $("dClose").addEventListener("click", () => { if (uploading) say("Wait for the upload to finish."); else if (dirty()) say(UNSAVED); else $("drawer").close(); });
+  $("drawer").addEventListener("cancel", (e) => { if (uploading || dirty()) { e.preventDefault(); say(uploading ? "Wait for the upload to finish." : UNSAVED); } });
   $("drawer").addEventListener("click", (e) => { if (e.target === $("drawer")) $("dClose").click(); });
 
   // ------------------------------------------------------------ change log

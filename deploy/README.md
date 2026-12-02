@@ -167,7 +167,9 @@ it could not send.
 who is on the site right now (by page, filling in the form, uploading), the
 upload pipeline, an activity feed, and every submission. Click a row to edit
 any field, approve or hide it in the Student Directory, download or remove an
-image, or delete the submission (type the name to confirm). Every change goes
+image, add or replace the headshot or any project image (the headshot gets
+the same crop window as the form), or delete the submission (type the name
+to confirm). Every change goes
 to `/data/audit.log` and the console's change log. The decisions are in
 `SECURITY.md`; the code is `deploy/submissions/console.mjs` and
 `deploy/submissions/console/`.

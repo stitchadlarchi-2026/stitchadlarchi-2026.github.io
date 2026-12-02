@@ -1409,6 +1409,8 @@ if (process.env.CONSOLE_PORT && process.env.CONSOLE_EMAILS) {
       fingerprint, mask, presence, PRESENCE_MS, activity, recent: () => events.slice().reverse(), version: () => changes,
       USAGE_URL: process.env.USAGE_URL ?? 'http://usage:9090/usage',
       check: { email: emailAddress, linkedin: linkedinUrl, instagram: instagramUrl, website: websiteUrl, line: oneLine, text: clean },
+      // For an admin replacing a file: the same R2 upload, checks and transfer as the form.
+      r2, PART_SIZE, MIME, EXT_OF_MIME, fileType, sizeProblem, typeList, bringDown,
     },
     {
       port: Number(process.env.CONSOLE_PORT),
