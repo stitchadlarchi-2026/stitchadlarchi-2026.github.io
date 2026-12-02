@@ -146,6 +146,16 @@ image on another site cannot send. The console page runs only its own script: it
 the page as text, never as HTML. Edits pass the same checks as the form (email shape, https
 links only, the 150-word overview).
 
+**Replacing a file (since 2026-12-02).** An admin can add or replace the headshot or any of the
+three project images. The console's browser uploads straight to R2 on presigned part URLs (one
+hour), as the form does, so the bucket's CORS also allows `PUT` from
+`https://admin.stitchexhibition.com`. The new object gets its own key; `/replace/complete`
+checks its real type and, for a headshot, the 600 x 800 tile, exactly as the form's
+`/complete` does, copies it down and strips its metadata, and only then swaps it in and deletes
+the old object from R2. A file that fails any check is deleted and the old one stays. A
+headshot is cropped to the black-and-white tile in the console, as on the form; a project image
+for someone in the directory gets a fresh web copy, and a stale one is removed.
+
 **Audit.** Every sign-in and every change (edit with before and after, approve, hide,
 image removed, submission deleted) is appended to `audit.log` on `submissions-data`, with
 who and when, and shown in the console's change log. It is deleted with everything else on
