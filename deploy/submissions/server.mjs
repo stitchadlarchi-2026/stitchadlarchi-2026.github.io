@@ -933,7 +933,7 @@ function buildProfiles() {
     if (p.latest.listed && mark !== 'hidden') {
       for (let i = p.history.length - 1; i >= 0; i--) {
         const r = p.history[i];
-        if (r.listed && approvals[r.id] === 'approved' && usable(r.files.photo)) {
+        if (r.listed && approvals[r.id] === 'approved' && (usable(r.files.photo) || r.photoHidden)) {
           p.shown = r;
           break;
         }
@@ -968,7 +968,8 @@ function directory() {
       linkedin: r.linkedin,
       instagram: r.instagram ?? '',
       website: r.website ?? '',
-      photo: mediaUrl(r, 'photo'),
+      // A headshot the committee hid shows as a blank tile; the file is kept.
+      photo: !r.photoHidden && usable(r.files.photo) ? mediaUrl(r, 'photo') : '',
       images: IMAGES.map((k) => WEB_OF[k]).filter((k) => usable(r.files[k])).map((k) => ({ kind: 'image', url: mediaUrl(r, k) })),
     });
   }
@@ -1026,7 +1027,7 @@ async function publicGet(req, res, path) {
   if (media) {
     const r = shownRecord(media[1]);
     const f = r?.files[media[2]];
-    if (!r || !usable(f) || f.ext !== media[3]) return gone(res);
+    if (!r || !usable(f) || f.ext !== media[3] || (media[2] === 'photo' && r.photoHidden)) return gone(res);
     return sendFile(res, media[2], f, PUBLIC_IMAGE_CACHE);
   }
   return gone(res);

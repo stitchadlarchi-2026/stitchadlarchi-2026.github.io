@@ -2165,7 +2165,7 @@
           a.className = "gcard"; a.href = "#directory/" + encodeURIComponent(g.slug);
           a.style.setProperty("--i", Math.min(i, 30));
           const img = document.createElement("img");
-          img.src = g.photo; img.alt = ""; img.loading = "lazy"; img.decoding = "async";
+          img.src = g.photo || BLANK; img.alt = ""; img.loading = "lazy"; img.decoding = "async";
           const n = document.createElement("span"); n.className = "gc-name"; n.textContent = g.name;
           a.append(img, n);
           if (g.degree) { const f = document.createElement("span"); f.className = "gc-from"; f.textContent = g.degree; a.append(f); }
@@ -2209,6 +2209,8 @@
       });
     return gradLoading;
   }
+  // A hidden headshot: a transparent pixel, so the tile keeps its size and grey background.
+  const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
   function showGraduate(slug) {
     const g = slug && graduates && graduates.find(x => x.slug === slug);
     gradList.hidden = !!g; gradProfile.hidden = !g;
@@ -2216,7 +2218,7 @@
       document.title = baseTitle;
       return;
     }
-    document.getElementById("gpPhoto").src = g.photo;
+    document.getElementById("gpPhoto").src = g.photo || BLANK;
     document.getElementById("gpPhoto").alt = g.name;
     document.getElementById("gpName").textContent = g.name;
     document.getElementById("gpDegree").textContent = g.degree || "";

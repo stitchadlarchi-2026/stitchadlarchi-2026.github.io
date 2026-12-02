@@ -230,8 +230,10 @@
     const photo = s.files.photo;
     figs.push(el("figure", {},
       photo && photo.viewable ? el("img", { src: "/api/media/" + s.id + "/photo" + fresh, alt: "Headshot of " + s.name }) : el("div", { class: "noimg", text: photo ? (photo.problem || "Still coming down") : "No headshot" }),
-      el("figcaption", { text: "Headshot" }),
+      el("figcaption", { text: s.photoHidden ? "Headshot · hidden on the website" : "Headshot" }),
       canSwap ? el("button", { type: "button", class: "link swap", text: photo ? "Replace" : "Upload headshot", onclick: () => pick("photo") }) : null,
+      photo ? el("button", { type: "button", class: "link swap", text: s.photoHidden ? "Show on website" : "Hide on website", onclick: () => hidePhoto(!s.photoHidden) }) : null,
+      photo ? el("button", { type: "button", class: "link", text: "Remove", "data-photo": "1", onclick: (e) => removePhoto(e.currentTarget) }) : null,
     ));
     for (const [k, web, label] of IMAGES) {
       const f = s.files[k];
@@ -453,6 +455,16 @@
     try { await api("DELETE", "/api/submissions/" + current.id + "/files/" + kind); say(label + " removed.", true); await loadSubs(); }
     catch (err) { if (!err.quiet) say(err.message); }
   }
+  async function hidePhoto(hide) {
+    try { await api("PATCH", "/api/submissions/" + current.id, { photoHidden: hide }); say(hide ? "Headshot hidden. They stay in the directory with a blank tile." : "Headshot shown on the website again.", true); await loadSubs(); }
+    catch (err) { if (!err.quiet) say(err.message); }
+  }
+  async function removePhoto(btn) {
+    if (btn.dataset.armed !== "1") { btn.dataset.armed = "1"; btn.textContent = "Remove for good?"; setTimeout(() => { if (btn.isConnected) { btn.dataset.armed = ""; btn.textContent = "Remove"; } }, 4000); return; }
+    try { await api("DELETE", "/api/submissions/" + current.id + "/files/photo"); say("Headshot removed. Without one, they are not shown in the Student Directory.", true); await loadSubs(); }
+    catch (err) { if (!err.quiet) say(err.message); }
+  }
+
   $("dDelete").addEventListener("click", async () => {
     if ($("dConfirm").value !== current.name) { say("Type the name exactly as shown to delete."); $("dConfirm").focus(); return; }
     try { await api("DELETE", "/api/submissions/" + current.id, { confirm: $("dConfirm").value }); $("drawer").close(); await loadSubs(); }
