@@ -132,10 +132,17 @@
   .info .portrait { display: block; width: 150px; height: 162px; shape-rendering: crispEdges; }   /* same frame for everyone; shoulders sit on the bottom edge */
   .info .portrait rect { fill: var(--ink); }
   .info .member figcaption { white-space: nowrap; color: var(--red); }
+  /* a member with a LinkedIn in the Student Directory: portrait and name open it */
+  .info .mlink { display: block; color: inherit; text-decoration: none; }
+  .info .mlink .portrait { transition: opacity .2s ease; }
+  .info .mlink:hover .portrait { opacity: .75; }
+  .info .mlink:hover figcaption { text-decoration: underline; text-underline-offset: 4px; }
+  .info .mlink:focus-visible { outline: 1px solid var(--red); outline-offset: 4px; }
   /* phones: three portraits per row, sized to fit the column; long names wrap */
   @media (max-width: 700px) {
     .info .body.team { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 24px 12px; }
-    .info .member { width: calc((100% - 24px) / 3); }   /* three per row; a part-filled last row starts on the left */
+    .info .member, .info .mlink { width: calc((100% - 24px) / 3); }   /* three per row; a part-filled last row starts on the left */
+    .info .mlink .member { width: 100%; }
     .info .portrait { width: 100%; height: auto; aspect-ratio: 150 / 162; }
     /* names stay on one line: sized so the longest name fits its column */
     .info .member figcaption { white-space: nowrap; text-align: center; font-size: min(10px, calc((100vw - 2 * var(--x1, 24px) - 24px) / 3 / 10.8)); letter-spacing: .02em; }
@@ -496,6 +503,19 @@
     .sstrip .rail { overflow-x: auto; }
   }
   @media (max-width: 700px) { .sstrip { padding-inline: var(--x1, 16px); } }
+
+  /* credit line at the very bottom of Info, Links, Directory and Sponsors */
+  #sponsors { display: flex; flex-direction: column; }
+  #sponsors > * { flex: none; }
+  .sstrip { padding-bottom: 18px; }   /* the credit below carries the safe-area space */
+  .credit {
+    margin: 0; flex: none;
+    padding: 0 var(--x1, max(16px, 7vw)) calc(16px + env(safe-area-inset-bottom, 0px));
+    font-family: var(--mono); text-transform: uppercase; letter-spacing: .14em;
+    font-size: 10px; font-weight: 500; color: var(--ink); opacity: .55;
+  }
+  #sponsors > .credit { margin-top: auto; padding-top: 18px; border-top: 1px solid #ececec; }
+  @media (max-width: 700px) { .credit { padding-inline: var(--x1, 16px); } }
 
   /* ---------- pixel scatter transition ---------- */
   #wash { position: fixed; inset: 0; z-index: 20; pointer-events: none; width: 100%; height: 100%; }
@@ -1640,7 +1660,7 @@
   function alignInfo() {
     const textLeft = el => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft);
     const x1 = Math.round(textLeft(homeLink)), x2 = Math.round(textLeft(infoLink));
-    [infoText, document.getElementById("sponsText"), document.getElementById("linksText"), document.getElementById("gradText"), ...strips].forEach(el => {
+    [infoText, document.getElementById("sponsText"), document.getElementById("linksText"), document.getElementById("gradText"), ...strips, ...document.querySelectorAll(".credit")].forEach(el => {
       el.style.setProperty("--x1", x1 + "px");
       el.style.setProperty("--c1", (x2 - x1) + "px");
     });
@@ -2454,6 +2474,37 @@
       });
     return gradLoading;
   }
+  // Meet the team: a member who gave a LinkedIn in their Student Directory profile
+  // gets their portrait and name linked to it. Matched by name; nothing changes if not found.
+  function linkTeam() {
+    loadGraduates().then(list => {
+      const words = s => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      document.querySelectorAll("#info .member").forEach(fig => {
+        if (fig.parentElement.classList.contains("mlink")) return;
+        const svgEl = fig.querySelector("svg[data-portrait]"), cap = fig.querySelector("figcaption");
+        if (!svgEl || !cap) return;
+        const name = cap.dataset.name || cap.textContent, mine = words(name);
+        const hasLink = g => typeof g.linkedin === "string" && /^https:\/\/([a-z0-9-]+\.)*linkedin\.com\//i.test(g.linkedin);
+        let g = list.find(x => hasLink(x) && x.slug === svgEl.dataset.portrait);
+        if (!g) {
+          // same surname and first initial (Gabe / Gabriel); only if there is just one such profile
+          const near = list.filter(x => {
+            if (!hasLink(x)) return false;
+            const theirs = words(x.name || "");
+            return theirs.length > 1 && theirs[theirs.length - 1] === mine[mine.length - 1] &&
+              theirs[0][0] === mine[0][0];
+          });
+          if (near.length === 1) g = near[0];
+        }
+        if (!g) return;
+        const a = document.createElement("a");
+        a.className = "mlink"; a.href = g.linkedin; a.target = "_blank"; a.rel = "noopener";
+        a.setAttribute("aria-label", name + " on LinkedIn (opens in a new tab)");
+        fig.replaceWith(a); a.append(fig);
+      });
+    });
+  }
+  linkTeam();
   // A hidden headshot: a transparent pixel, so the tile keeps its size and grey background.
   const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
   function showGraduate(slug) {
@@ -2576,6 +2627,12 @@
       strips.push(strip);
     });
   })();
+  // credit line, last thing on each main page
+  ["info", "links", "graduates", "sponsors"].forEach(id => {
+    const p = document.createElement("p");
+    p.className = "credit"; p.textContent = "Website created by Breeze Mathew";
+    document.getElementById(id).appendChild(p);
+  });
 
   // ================= ROUTING =================
   const PAGES = {
