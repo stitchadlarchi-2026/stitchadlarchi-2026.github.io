@@ -50,6 +50,18 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
     '/console.css': ['console.css', 'text/css; charset=utf-8'],
   };
   for (const [path, [file, type]] of Object.entries(statics)) statics[path] = [await readFile(join(HERE, 'console', file)), type];
+  // Cloudflare gives .css and .js a four-hour browser cache whatever this
+  // service says, so a phone kept yesterday's script under today's page and
+  // its new buttons did nothing. The page (never cached) asks for each file by
+  // a hash of its contents instead: a changed file is a new address.
+  {
+    let page = statics['/'][0].toString('utf8');
+    for (const asset of ['/console.css', '/console.js']) {
+      const v = createHash('sha256').update(statics[asset][0]).digest('hex').slice(0, 12);
+      page = page.replace(`"${asset}"`, `"${asset}?v=${v}"`);
+    }
+    statics['/'][0] = Buffer.from(page);
+  }
 
   // ------------------------------------------------------------ sign-in state
   const codes = new Map(); // email -> { hash, exp, tries }
