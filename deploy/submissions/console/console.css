@@ -176,3 +176,46 @@ details summary { cursor: pointer; font-size: 12px; text-transform: uppercase; l
 .danger[open] { display: grid; gap: 10px; }
 .danger input { max-width: 320px; }
 @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+
+/* the Student Directory tile opens views by person */
+.vtile.vlink { appearance: none; border: 0; border-radius: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.vtile.vlink em { font-style: normal; font-size: 11px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.vtile.vlink:hover em, .vtile.vlink:focus-visible em { color: var(--red); }
+.vtile.vlink:focus-visible { outline: 2px solid var(--red); outline-offset: -2px; }
+
+/* views by person: a wide drawer, one accordion row per graduate */
+.drawer.views { width: min(100vw, 920px); }
+.vwrap { padding: 20px clamp(16px, 3vw, 28px) 40px; display: grid; gap: 12px; }
+.vtools { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: end; justify-content: space-between; }
+.vtools input { max-width: 360px; font-size: 15px; }
+.vtools .chips { margin: 0; }
+.vhead, .vrow > button { display: grid; grid-template-columns: minmax(0, 1fr) 90px 110px; gap: 12px; align-items: center; }
+.vhead { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--ink); padding: 0 0 6px; }
+.vhead span:not(:first-child), .vrow .num { text-align: right; font-variant-numeric: tabular-nums; }
+.vlist { list-style: none; margin: 0; padding: 0; }
+.vrow { border-bottom: 1px solid var(--line); }
+.vrow > button { width: 100%; appearance: none; border: 0; border-radius: 0; background: none; font: inherit; color: inherit; text-align: left; padding: 10px 0; cursor: pointer; }
+.vrow > button:hover .who b, .vrow > button:focus-visible .who b { color: var(--red); }
+.vrow > button:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.vrow .who { display: grid; gap: 1px; min-width: 0; }
+.vrow .who b { font-weight: 500; }
+.vrow .who b::before { content: "+"; display: inline-block; width: 1.2em; color: var(--muted); }
+.vrow[data-open] .who b::before { content: "–"; }
+.vrow .who small { color: var(--muted); font-size: 11px; padding-left: 1.45em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vrow .num { font-size: 18px; }
+.vrow .now { color: var(--muted); }
+.vrow .now.on { color: var(--red); }
+.vchart { padding: 4px 0 16px 1.45em; }
+.vchart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.vchart .axis { stroke: var(--line); stroke-width: 1; }
+.vchart .line { fill: none; stroke: var(--red); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.vchart .area { fill: var(--red); opacity: .08; }
+.vchart .dot { fill: var(--red); }
+.vchart text { font-size: 11px; fill: var(--muted); font-family: inherit; }
+.vchart .cap { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+.vempty { padding: 18px 0; color: var(--muted); font-size: 13px; }
+@media (max-width: 560px) {
+  .vhead, .vrow > button { grid-template-columns: minmax(0, 1fr) 56px 64px; gap: 8px; }
+  .vtools input { max-width: none; }
+  .vchart { padding-left: 0; }
+}

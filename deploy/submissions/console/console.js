@@ -501,6 +501,132 @@
     } catch {}
   });
 
+  // ------------------------------------------------ directory views by person
+  // Opened from the Student Directory tile. One row per graduate: the total
+  // times their profile was opened and how many have it open now; a row opens
+  // to a line graph of opens over time.
+  const views = { data: null, open: new Set(), times: new Map(), range: "24h", timer: 0 };
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const svg = (tag, attrs = {}) => { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+  const DAY = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Adelaide", day: "numeric", month: "short" });
+  const DAYHOUR = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Adelaide", weekday: "short", hour: "numeric" });
+  const HOUR = new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Adelaide", hour: "numeric" });
+  const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+
+  /** The page-wide range: what every count, the order and every graph cover. */
+  const RANGE = {
+    "1h": { label: "1 hour", short: "1 h", ms: 3600e3, size: 5 * 60e3, per: "per 5 minutes" },
+    "24h": { label: "24 hours", short: "24 h", ms: 24 * 3600e3, size: 3600e3, per: "per hour" },
+    "7d": { label: "7 days", short: "7 days", ms: 7 * 24 * 3600e3, size: 6 * 3600e3, per: "per 6 hours" },
+    "14d": { label: "14 days", short: "14 days", ms: 14 * 24 * 3600e3, size: 12 * 3600e3, per: "per 12 hours" },
+  };
+  try { const r = localStorage.getItem("stitch.viewsRange"); if (RANGE[r]) views.range = r; } catch {}
+
+  /** Opens counted into buckets across the chosen range, oldest first: [{ at, n }]. */
+  function buckets(times, range) {
+    const { ms, size } = RANGE[range], now = Date.now();
+    const start = Math.floor((now - ms) / size) * size + size;
+    const out = [];
+    for (let at = start; at <= now; at += size) out.push({ at, n: 0 });
+    for (const t of times) {
+      const i = Math.floor((t - start) / size);
+      if (i >= 0 && i < out.length) out[i].n += 1;
+    }
+    return { out, size };
+  }
+
+  function chart(times) {
+    const { out, size } = buckets(times, views.range);
+    const W = 640, Hh = 170, L = 30, R = 8, T = 10, B = 24;
+    const max = Math.max(1, ...out.map((b) => b.n));
+    const top = max <= 4 ? max : Math.ceil(max / 4) * 4;
+    const x = (i) => L + (out.length === 1 ? 0 : (i * (W - L - R)) / (out.length - 1));
+    const y = (n) => T + (Hh - T - B) * (1 - n / top);
+    const s = svg("svg", { viewBox: `0 0 ${W} ${Hh}`, role: "img" });
+    for (const v of [0, top / 2, top]) {
+      s.append(svg("line", { class: "axis", x1: L, x2: W - R, y1: y(v), y2: y(v) }));
+      const t = svg("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }); t.textContent = Number.isInteger(v) ? v : ""; s.append(t);
+    }
+    const pts = out.map((b, i) => `${x(i).toFixed(1)},${y(b.n).toFixed(1)}`);
+    s.append(svg("path", { class: "area", d: `M${x(0)},${y(0)} L${pts.join(" L")} L${x(out.length - 1)},${y(0)} Z` }));
+    s.append(svg("polyline", { class: "line", points: pts.join(" ") }));
+    out.forEach((b, i) => {
+      if (!b.n) return;
+      const c = svg("circle", { class: "dot", cx: x(i), cy: y(b.n), r: 2.6 });
+      const tt = svg("title"); tt.textContent = plural(b.n, "view", "views") + " · " + (size < 3600e3 ? HM.format(b.at) : DAYHOUR.format(b.at) + (size > 3600e3 ? "–" + HOUR.format(b.at + size) : ""));
+      c.append(tt); s.append(c);
+    });
+    const labels = 6, step = Math.max(1, Math.round((out.length - 1) / (labels - 1)));
+    for (let i = 0; i < out.length; i += step) {
+      const t = svg("text", { x: x(i), y: Hh - 6, "text-anchor": i === 0 ? "start" : "middle" });
+      t.textContent = views.range === "1h" ? HM.format(out[i].at) : views.range === "24h" ? HOUR.format(out[i].at) : views.range === "7d" ? DAYHOUR.format(out[i].at) : DAY.format(out[i].at);
+      s.append(t);
+    }
+    const inRange = out.reduce((n, b) => n + b.n, 0);
+    const what = "in the last " + RANGE[views.range].label + ", " + RANGE[views.range].per;
+    s.setAttribute("aria-label", plural(inRange, "view", "views") + " " + what);
+    return el("div", { class: "vchart" }, s, el("p", { class: "cap", text: plural(inRange, "view", "views") + " " + what + (times.length ? " · last opened " + ago(new Date(times[times.length - 1]).toISOString()) : "") + "." }));
+  }
+
+  async function paintChart(li, p) {
+    let times = views.times.get(p.key);
+    if (!times || times.length !== p.total) {
+      try { times = (await api("GET", "/api/views/" + encodeURIComponent(p.key))).times; } catch { return; }
+      views.times.set(p.key, times);
+    }
+    li.querySelector(".vchart")?.remove();
+    if (views.open.has(p.key)) li.append(chart(times));
+  }
+
+  function paintViews() {
+    const d = views.data;
+    if (!d) return;
+    const q = $("vSearch").value.trim().toLocaleLowerCase("en-AU");
+    const r = views.range, inRange = (p) => p.counts?.[r] ?? 0;
+    const shown = d.people.filter((p) => !q || p.name.toLocaleLowerCase("en-AU").includes(q))
+      .sort((a, b) => inRange(b) - inRange(a) || b.now - a.now || a.name.localeCompare(b.name, "en-AU"));
+    $("vColViews").textContent = "Views, " + RANGE[r].short;
+    $("vMeta").textContent = plural(d.totals?.[r] ?? 0, "profile view", "profile views") + " in the last " + RANGE[r].label + " · " + d.total + " in all" + (d.since ? " since " + ADL.format(new Date(d.since)) : ", counting from now") + " · " + plural(d.people.filter((p) => p.shown).length, "profile", "profiles") + " in the directory.";
+    const rows = shown.map((p) => {
+      const open = views.open.has(p.key);
+      const li = el("li", { class: "vrow", "data-open": open || null });
+      const btn = el("button", { type: "button", "aria-expanded": String(open), onclick: () => {
+        if (views.open.has(p.key)) views.open.delete(p.key); else views.open.add(p.key);
+        paintViews();
+      } },
+        el("span", { class: "who" }, el("b", { text: p.name }), el("small", { text: (p.shown ? p.degree : "No longer in the directory") || "" })),
+        el("span", { class: "num now" + (p.now ? " on" : ""), text: String(p.now), title: plural(p.now, "person", "people") + " on this profile now" }),
+        el("span", { class: "num", text: String(inRange(p)), title: p.total + " in all" }));
+      li.append(btn);
+      if (open) paintChart(li, p);
+      return li;
+    });
+    $("vList").replaceChildren(...(rows.length ? rows : [el("li", { class: "vempty", text: q ? "Nobody in the directory matches “" + $("vSearch").value.trim() + "”." : "No profiles yet." })]));
+  }
+
+  async function loadViews() {
+    try { views.data = await api("GET", "/api/views"); paintViews(); } catch (err) { if (!err.quiet) $("vMeta").textContent = "Could not load the views. Trying again…"; }
+  }
+  function openViews() {
+    if (!$("views").open) $("views").showModal();
+    loadViews();
+    clearInterval(views.timer);
+    views.timer = setInterval(() => { if ($("views").open) loadViews(); }, 10000);
+  }
+  for (const o of document.querySelectorAll("#views [data-range]")) o.setAttribute("aria-pressed", String(o.dataset.range === views.range));
+  $("openViews").addEventListener("click", openViews);
+  $("vClose").addEventListener("click", () => $("views").close());
+  $("views").addEventListener("close", () => clearInterval(views.timer));
+  $("vSearch").addEventListener("input", paintViews);
+  for (const b of document.querySelectorAll("#views [data-range]")) {
+    b.addEventListener("click", () => {
+      views.range = b.dataset.range;
+      try { localStorage.setItem("stitch.viewsRange", views.range); } catch {}
+      for (const o of document.querySelectorAll("#views [data-range]")) o.setAttribute("aria-pressed", String(o === b));
+      paintViews();
+    });
+  }
+
   // ------------------------------------------------------------ start
   async function start() {
     const me = await api("GET", "/api/me").catch(() => ({}));

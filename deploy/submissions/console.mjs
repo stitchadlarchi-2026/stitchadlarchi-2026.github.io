@@ -188,6 +188,48 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
     return usage.data;
   }
 
+  /**
+   * Every profile in the Student Directory now, plus anyone whose profile was
+   * opened before and is no longer shown: opens in the last hour, 24 hours,
+   * 7 and 14 days and in all, the last one, and how many have it open now.
+   */
+  const RANGES = [['1h', 3600e3], ['24h', 24 * 3600e3], ['7d', 7 * 24 * 3600e3], ['14d', 14 * 24 * 3600e3]];
+  function viewsSummary() {
+    const now = Date.now();
+    const keyBySlug = new Map();
+    const people = new Map();
+    for (const g of ctx.directory()) {
+      const key = ctx.nameKey(g.name);
+      keyBySlug.set(g.slug, key);
+      people.set(key, { key, name: g.name, degree: g.degree, slug: g.slug, shown: true, total: 0, counts: { '1h': 0, '24h': 0, '7d': 0, '14d': 0 }, last: null, now: 0 });
+    }
+    const names = new Map(ctx.profiles().map((p) => [ctx.nameKey(p.latest.name), p.latest.name]));
+    for (const [key, times] of ctx.views) {
+      const p = people.get(key) ?? people.set(key, { key, name: names.get(key) ?? key, degree: '', slug: null, shown: false, total: 0, counts: { '1h': 0, '24h': 0, '7d': 0, '14d': 0 }, last: null, now: 0 }).get(key);
+      p.total = times.length;
+      for (const [range, ms] of RANGES) {
+        let n = 0;
+        for (let i = times.length - 1; i >= 0 && now - times[i] <= ms; i--) n++;
+        p.counts[range] = n;
+      }
+      p.last = times.length ? new Date(times[times.length - 1]).toISOString() : null;
+    }
+    for (const v of ctx.presence.values()) {
+      if (now - v.at > ctx.PRESENCE_MS || !v.profile) continue;
+      const p = people.get(keyBySlug.get(v.profile));
+      if (p) p.now += 1;
+    }
+    let first = null, total = 0;
+    const totals = { '1h': 0, '24h': 0, '7d': 0, '14d': 0 };
+    for (const p of people.values()) for (const r in totals) totals[r] += p.counts[r];
+    for (const times of ctx.views.values()) {
+      total += times.length;
+      if (times.length && (first === null || times[0] < first)) first = times[0];
+    }
+    const list = [...people.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'en-AU'));
+    return { now: new Date(now).toISOString(), since: first ? new Date(first).toISOString() : null, total, totals, people: list };
+  }
+
   function live() {
     const now = Date.now();
     const p = { total: 0, byPage: {}, form: 0, uploading: 0, submitted: 0 };
@@ -289,6 +331,13 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
       return json(res, 200, { version: ctx.version(), submissions: list });
     }
     if (path === '/api/audit' && req.method === 'GET') return json(res, 200, { entries: await readAudit() });
+    if (path === '/api/views' && req.method === 'GET') return json(res, 200, viewsSummary());
+    const viewsOf = /^\/api\/views\/([^/]{1,400})$/.exec(path);
+    if (viewsOf && req.method === 'GET') {
+      let key;
+      try { key = decodeURIComponent(viewsOf[1]); } catch { return json(res, 400, { error: 'bad key' }); }
+      return json(res, 200, { key, times: ctx.views.get(key) ?? [] });
+    }
     if (path === '/api/export' && req.method === 'GET') return ctx.exportMain(res);
     if (path === '/api/export/images' && req.method === 'GET') return ctx.exportImages(res);
 

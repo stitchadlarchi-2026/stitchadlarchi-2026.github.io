@@ -61,7 +61,7 @@
 import { createServer } from 'node:http';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, statfs, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rename, rm, statfs, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -166,6 +166,64 @@ const PING_PER_MINUTE = 3000; // a whole campus behind one address, three beats 
 const pingBudget = new Map();
 const PAGES = new Set(['home', 'info', 'links', 'directory', 'sponsors', 'other']);
 const ACTIVITIES = new Set(['browsing', 'form', 'uploading', 'submitted']);
+// ------------------------------------------------------- directory views
+// Each time someone opens a graduate's profile in the Student Directory, one
+// line in views.log: when, and whose profile (by name key, which survives a
+// resubmission and a changed address). Nothing about the person looking.
+// The heartbeat carries the profile; a view is counted when a tab arrives on
+// a profile it was not on a moment ago, so the 20-second re-beats and a tab
+// coming back from the background do not count again.
+const VIEWS_FILE = join(DATA, 'views.log');
+/** name key -> times (ms) its profile was opened, oldest first. */
+const views = new Map();
+/** heartbeat id -> { slug, at }: the profile each tab was last on. Memory only. */
+const lastProfile = new Map();
+const LAST_PROFILE_MS = 30 * 60 * 1000;
+const VIEWS_PER_MINUTE = 1200; // per address: a full venue on one Wi-Fi, opening profiles
+const viewBudget = new Map();
+let viewWrites = Promise.resolve();
+async function loadViews() {
+  let text = '';
+  try { text = await readFile(VIEWS_FILE, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    try {
+      const { at, key } = JSON.parse(line);
+      if (typeof at === 'number' && typeof key === 'string') (views.get(key) ?? views.set(key, []).get(key)).push(at);
+    } catch {}
+  }
+  for (const times of views.values()) times.sort((a, b) => a - b);
+}
+/** slug -> name key, for the profiles the directory shows now. */
+const slugKeys = { for: null, map: new Map() };
+function keyOfSlug(slug) {
+  const current = profiles();
+  if (slugKeys.for !== current) {
+    slugKeys.map = new Map(directory().map((g) => [g.slug, nameKey(g.name)]));
+    slugKeys.for = current;
+  }
+  return slugKeys.map.get(slug);
+}
+function countView(id, slug, who) {
+  const before = lastProfile.get(id);
+  if (slug) {
+    if (lastProfile.size < 50_000 || before) lastProfile.set(id, { slug, at: Date.now() });
+  } else if (before) {
+    before.slug = null; before.at = Date.now();
+  }
+  if (!slug || before?.slug === slug) return;
+  if (closed()) return;
+  const key = keyOfSlug(slug);
+  if (!key) return;
+  const spent = viewBudget.get(who) ?? 0;
+  if (spent >= VIEWS_PER_MINUTE) return;
+  if (viewBudget.size < 50_000) viewBudget.set(who, spent + 1);
+  const at = Date.now();
+  (views.get(key) ?? views.set(key, []).get(key)).push(at);
+  const line = JSON.stringify({ at, key }) + '\n';
+  viewWrites = viewWrites.then(() => appendFile(VIEWS_FILE, line)).catch((e) => console.error('views: write failed', e.message));
+}
+
 /** What has happened lately, newest last, for the console's feed. Memory only. */
 const events = [];
 function activity(kind, text) {
@@ -321,6 +379,7 @@ function minuteTick() {
     authFails.clear();
     publicBudget.clear();
     pingBudget.clear();
+    viewBudget.clear();
     budgetSince = now;
   }
 }
@@ -903,6 +962,8 @@ async function purgeIfDue() {
   records.clear();
   approvals = {};
   profilesCache = null;
+  views.clear();
+  lastProfile.clear();
   // In parallel: the R2 client holds them to its own limit of calls in flight.
   if (r2) await Promise.all((await r2.list('')).map((key) => r2.delete(key).then(() => (n += 1))));
   if (n) console.log(`retention: deleted ${n} files and objects (past ${DELETE_AFTER.toISOString()})`);
@@ -1354,7 +1415,7 @@ function ping(req, res) {
   req.setEncoding('utf8');
   req.on('data', (c) => {
     body += c;
-    if (body.length > 100) req.destroy();
+    if (body.length > 200) req.destroy();
   });
   req.on('end', () => {
     res.writeHead(204, { 'cache-control': 'no-store' }).end();
@@ -1363,17 +1424,20 @@ function ping(req, res) {
     const spent = pingBudget.get(who) ?? 0;
     if (spent >= PING_PER_MINUTE) return;
     if (pingBudget.size < 50_000) pingBudget.set(who, spent + 1);
-    const m = /^([A-Za-z0-9_-]{8,40}) ([a-z]{2,12}) ([a-z]{2,12})$/.exec(body.trim());
+    // a profile in the Student Directory adds its address: "<id> directory browsing jane-citizen"
+    const m = /^([A-Za-z0-9_-]{8,40}) ([a-z]{2,12}) ([a-z]{2,12})(?: ([a-z0-9-]{1,80}))?$/.exec(body.trim());
     if (!m) return;
     const page = PAGES.has(m[2]) ? m[2] : 'other';
     if (m[3] === 'gone') return void presence.delete(m[1]);
     if (!ACTIVITIES.has(m[3])) return;
+    const profile = page === 'directory' && m[4] ? m[4] : null;
+    countView(m[1], profile, who);
     if (!presence.has(m[1]) && presence.size >= PRESENCE_MAX) {
       const now = Date.now();
       for (const [k, v] of presence) if (now - v.at > PRESENCE_MS) presence.delete(k);
       if (presence.size >= PRESENCE_MAX) return;
     }
-    presence.set(m[1], { page, activity: m[3], at: Date.now() });
+    presence.set(m[1], { page, activity: m[3], profile, at: Date.now() });
   });
 }
 
@@ -1415,6 +1479,7 @@ await mkdir(DATA, { recursive: true });
 await mkdir(FILES, { recursive: true });
 await purgeIfDue();
 await load();
+await loadViews().catch((e) => console.error('views: could not read the log', e));
 await janitor().catch((e) => console.error('janitor failed', e));
 const every = (ms, fn, label) => setInterval(() => fn().catch((e) => console.error(`${label} failed`, e)), ms).unref();
 every(60 * 60 * 1000, purgeIfDue, 'retention');
@@ -1424,6 +1489,7 @@ kick();
 every(60 * 1000, async () => {
   const now = Date.now();
   for (const [k, v] of presence) if (now - v.at > PRESENCE_MS) presence.delete(k);
+  for (const [k, v] of lastProfile) if (now - v.at > LAST_PROFILE_MS) lastProfile.delete(k);
 }, 'presence');
 
 // Replacing a stored submission's files in place, for the console and for "edit your submission".
@@ -1450,7 +1516,7 @@ if (process.env.CONSOLE_PORT && process.env.CONSOLE_EMAILS) {
     {
       DATA, records, all, save, profiles, latestStored, usable, statusReport, KINDS, IMAGES, WEB_OF, LIMITS, MAX_WORDS,
       approvals: () => approvals, decide: setDecision, removeFiles, forget, sendFile, exportMain, exportImages, fileSafe,
-      fingerprint, mask, presence, PRESENCE_MS, activity, recent: () => events.slice().reverse(), version: () => changes,
+      fingerprint, mask, presence, PRESENCE_MS, activity, views, nameKey, directory, recent: () => events.slice().reverse(), version: () => changes,
       USAGE_URL: process.env.USAGE_URL ?? 'http://usage:9090/usage',
       check: { email: emailAddress, linkedin: linkedinUrl, instagram: instagramUrl, website: websiteUrl, line: oneLine, text: clean },
       // For an admin replacing a file: the same R2 upload, checks and transfer as the form.
