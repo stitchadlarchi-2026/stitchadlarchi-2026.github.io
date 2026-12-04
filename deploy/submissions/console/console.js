@@ -520,7 +520,7 @@
     "7d": { label: "7 days", short: "7 days", ms: 7 * 24 * 3600e3, size: 6 * 3600e3, per: "per 6 hours" },
     "14d": { label: "14 days", short: "14 days", ms: 14 * 24 * 3600e3, size: 12 * 3600e3, per: "per 12 hours" },
   };
-  try { const r = localStorage.getItem("stitch.viewsRange"); if (RANGE[r]) views.range = r; } catch {}
+  try { const r = localStorage.getItem("stitch.range") || localStorage.getItem("stitch.viewsRange"); if (RANGE[r]) views.range = r; } catch {}
 
   /** Opens counted into buckets across the chosen range, oldest first: [{ at, n }]. */
   function buckets(times, range) {
@@ -535,8 +535,8 @@
     return { out, size };
   }
 
-  function chart(times) {
-    const { out, size } = buckets(times, views.range);
+  /** A line graph of [{ at, n }] buckets, with a y scale and time labels. */
+  function drawChart(out, size, one, many) {
     const W = 640, Hh = 170, L = 30, R = 8, T = 10, B = 24;
     const max = Math.max(1, ...out.map((b) => b.n));
     const top = max <= 4 ? max : Math.ceil(max / 4) * 4;
@@ -553,7 +553,7 @@
     out.forEach((b, i) => {
       if (!b.n) return;
       const c = svg("circle", { class: "dot", cx: x(i), cy: y(b.n), r: 2.6 });
-      const tt = svg("title"); tt.textContent = plural(b.n, "view", "views") + " · " + (size < 3600e3 ? HM.format(b.at) : DAYHOUR.format(b.at) + (size > 3600e3 ? "–" + HOUR.format(b.at + size) : ""));
+      const tt = svg("title"); tt.textContent = plural(b.n, one, many) + " · " + (size < 3600e3 ? HM.format(b.at) : DAYHOUR.format(b.at) + (size > 3600e3 ? "–" + HOUR.format(b.at + size) : ""));
       c.append(tt); s.append(c);
     });
     const labels = 6, step = Math.max(1, Math.round((out.length - 1) / (labels - 1)));
@@ -562,6 +562,12 @@
       t.textContent = views.range === "1h" ? HM.format(out[i].at) : views.range === "24h" ? HOUR.format(out[i].at) : views.range === "7d" ? DAYHOUR.format(out[i].at) : DAY.format(out[i].at);
       s.append(t);
     }
+    return s;
+  }
+
+  function chart(times) {
+    const { out, size } = buckets(times, views.range);
+    const s = drawChart(out, size, "view", "views");
     const inRange = out.reduce((n, b) => n + b.n, 0);
     const what = "in the last " + RANGE[views.range].label + ", " + RANGE[views.range].per;
     s.setAttribute("aria-label", plural(inRange, "view", "views") + " " + what);
@@ -586,6 +592,13 @@
     const shown = d.people.filter((p) => !q || p.name.toLocaleLowerCase("en-AU").includes(q))
       .sort((a, b) => inRange(b) - inRange(a) || b.now - a.now || a.name.localeCompare(b.name, "en-AU"));
     $("vColViews").textContent = "Views, " + RANGE[r].short;
+    const ts = d.totalSeries;
+    if (ts && RANGE[r].size === ts.size) {
+      const out = ts.counts.map((n, i) => ({ at: ts.start + i * ts.size, n }));
+      const c = drawChart(out, ts.size, "view", "views");
+      c.setAttribute("aria-label", "All profile views in the last " + RANGE[r].label + ", " + RANGE[r].per);
+      $("vTotal").replaceChildren(el("p", { class: "cap", text: "All profiles: " + plural(d.totals?.[r] ?? 0, "view", "views") + " in the last " + RANGE[r].label + ", " + RANGE[r].per + "." }), c);
+    } else $("vTotal").replaceChildren();
     $("vMeta").textContent = plural(d.totals?.[r] ?? 0, "profile view", "profile views") + " in the last " + RANGE[r].label + " · " + d.total + " in all" + (d.since ? " since " + ADL.format(new Date(d.since)) : ", counting from now") + " · " + plural(d.people.filter((p) => p.shown).length, "profile", "profiles") + " in the directory.";
     const rows = shown.map((p) => {
       const open = views.open.has(p.key);
@@ -605,7 +618,7 @@
   }
 
   async function loadViews() {
-    try { views.data = await api("GET", "/api/views"); paintViews(); } catch (err) { if (!err.quiet) $("vMeta").textContent = "Could not load the views. Trying again…"; }
+    try { views.data = await api("GET", "/api/views?range=" + views.range); paintViews(); } catch (err) { if (!err.quiet) $("vMeta").textContent = "Could not load the views. Trying again…"; }
   }
   function openViews() {
     if (!$("views").open) $("views").showModal();
@@ -618,14 +631,61 @@
   $("vClose").addEventListener("click", () => $("views").close());
   $("views").addEventListener("close", () => clearInterval(views.timer));
   $("vSearch").addEventListener("input", paintViews);
-  for (const b of document.querySelectorAll("#views [data-range]")) {
-    b.addEventListener("click", () => {
-      views.range = b.dataset.range;
-      try { localStorage.setItem("stitch.viewsRange", views.range); } catch {}
-      for (const o of document.querySelectorAll("#views [data-range]")) o.setAttribute("aria-pressed", String(o === b));
-      paintViews();
-    });
+  // One range for the whole console: the switch on the main page and the one
+  // in "Views by person" are the same setting, and every graph follows it.
+  function setRange(r) {
+    views.range = r;
+    try { localStorage.setItem("stitch.range", r); } catch {}
+    for (const o of document.querySelectorAll("[data-range]")) o.setAttribute("aria-pressed", String(o.dataset.range === r));
+    loadMetrics();
+    if ($("views").open) loadViews(); else paintViews();
   }
+  for (const b of document.querySelectorAll("[data-range]")) b.addEventListener("click", () => setRange(b.dataset.range));
+  for (const o of document.querySelectorAll("[data-range]")) o.setAttribute("aria-pressed", String(o.dataset.range === views.range));
+
+  // ------------------------------------------------- line graph on every number
+  // The service records every live number once a minute (its peak that minute);
+  // each tile draws that history over the chosen range under its number.
+  const SPARK = {
+    sOnline: ["total", "on the site"], sForm: ["typing", "filling in the form"], sUploading: ["uploading", "uploading"],
+    sPeople: ["people", "people submitted"], sWaiting: ["waiting", "waiting for review"], sQueue: ["queue", "files coming down"],
+  };
+  const PAGE_LABEL = { home: "on Home", info: "on Info", links: "on Links", form: "on the form", directory: "in the Student Directory", sponsors: "on Sponsors" };
+  const LEVEL = new Set(["people", "waiting", "queue"]);
+  let metricsTimer = 0;
+  function spark(values, start, size, name, label) {
+    const W = 200, H = 40, P = 2;
+    const max = Math.max(1, ...values);
+    const x = (i) => (values.length === 1 ? W : (i * W) / (values.length - 1));
+    const y = (v) => P + (H - 2 * P) * (1 - v / max);
+    const pts = values.map((v, i) => x(i).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
+    const s = svg("svg", { class: "spark", viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", role: "img" });
+    s.append(svg("path", { class: "area", d: `M0,${H} L${pts.replace(/ /g, " L")} L${W},${H} Z` }));
+    s.append(svg("polyline", { class: "line", points: pts }));
+    const peak = Math.max(0, ...values), at = values.indexOf(peak);
+    const said = LEVEL.has(name)
+      ? label + ": " + values[values.length - 1] + " now, " + values[0] + " " + RANGE[views.range].label + " ago"
+      : "Most " + label + " at once in the last " + RANGE[views.range].label + ": " + peak + (peak ? " (" + (size < 3600e3 * 24 ? DAYHOUR.format(start + at * size) : DAY.format(start + at * size)) + ")" : "");
+    s.setAttribute("aria-label", said);
+    const t = svg("title"); t.textContent = said; s.append(t);
+    return { s, caption: LEVEL.has(name) ? RANGE[views.range].short : "peak " + peak + " · " + RANGE[views.range].short };
+  }
+  function paintSparks(m) {
+    const put = (tile, name, label) => {
+      const values = m.series[name];
+      if (!values) return;
+      const { s, caption } = spark(values, m.start, m.size, name, label);
+      tile.querySelector("svg.spark")?.remove();
+      tile.querySelector("small.peak")?.remove();
+      tile.append(s, el("small", { class: "peak", text: caption }));
+    };
+    for (const [id, [name, label]] of Object.entries(SPARK)) put($(id).parentElement, name, label);
+    for (const tile of $("vgrid").children) put(tile, tile.dataset.page, PAGE_LABEL[tile.dataset.page] || tile.dataset.page);
+  }
+  async function loadMetrics() {
+    try { paintSparks(await api("GET", "/api/metrics?range=" + views.range)); } catch {}
+  }
+  function startMetrics() { clearInterval(metricsTimer); loadMetrics(); metricsTimer = setInterval(loadMetrics, 30000); }
 
   // ------------------------------------------------------------ start
   async function start() {
@@ -635,6 +695,7 @@
     $("signin").hidden = true; $("app").hidden = false;
     first = true; version = -1;
     startLive();
+    startMetrics();
   }
   start();
 })();

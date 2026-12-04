@@ -201,6 +201,12 @@ and one address can log at most 1200 views a minute. The log is the graduates' o
 data, shown only in the admin console, and is deleted with everything else on the deletion
 date.
 
+**Graph history (2026-12-04).** For the console's line graphs, the console writes one line
+a minute to `metrics.log` on `submissions-data`: the highest each live number reached that
+minute (on the site, per page, filling in the form, uploading) and the running totals
+(people submitted, waiting for review, files coming down). Counts only, nothing about anyone.
+It keeps 14 days and is deleted with everything else on the deletion date.
+
 ## Accepted risks (2026-11-25, revisit 2027-01-31)
 
 - **Email codes, not Cloudflare Access, on the admin console (2026-11-27).** Anyone who

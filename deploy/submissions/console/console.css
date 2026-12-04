@@ -219,3 +219,20 @@ details summary { cursor: pointer; font-size: 12px; text-transform: uppercase; l
   .vtools input { max-width: none; }
   .vchart { padding-left: 0; }
 }
+
+/* one range for every graph */
+.rangebar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: flex-end; margin-top: 18px; font-size: 12px; color: var(--muted); }
+.rangebar .chips { margin: 0; }
+.rangebar + .live { margin-top: 10px; }
+
+/* a line graph under every number */
+.stat, .vtile { align-content: start; }
+svg.spark { display: block; width: 100%; height: 34px; margin-top: 6px; overflow: visible; }
+svg.spark .line { fill: none; stroke: var(--red); stroke-width: 1.6; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+svg.spark .area { fill: var(--red); opacity: .08; }
+.stat small.peak, .vtile small.peak { font-size: 10px; letter-spacing: .04em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vtile svg.spark { height: 40px; }
+.vtile i { z-index: 1; }
+.vchart.vtotal { padding-left: 0; }
+.vchart.vtotal:empty { display: none; }
+.vchart.vtotal .cap { margin: 0 0 4px; }
