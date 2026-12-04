@@ -95,7 +95,6 @@
     }
     prev[id] = v; node.textContent = v;
   }
-  const PAGE_NAMES = { home: "Home", info: "Info", links: "Links", directory: "Directory", sponsors: "Sponsors", other: "Other" };
   async function tick() {
     try {
       const d = await api("GET", "/api/live");
@@ -106,8 +105,22 @@
       setStat("sPeople", d.totals.people);
       setStat("sWaiting", d.totals.directory?.waiting ?? 0);
       setStat("sQueue", d.pipeline.comingDown.waiting + d.pipeline.comingDown.transferring);
-      const pages = Object.entries(d.presence.byPage).sort((a, b) => b[1] - a[1]).map(([p, n]) => (PAGE_NAMES[p] || p) + " " + n);
-      $("pages").textContent = pages.length ? "Right now: " + pages.join(" · ") + (d.presence.submitted ? " · just submitted " + d.presence.submitted : "") : "Nobody on the site right now.";
+      // one tile per page. The form sits on the Links page: anyone typing in it,
+      // uploading or on its thank-you is counted under the form, not twice.
+      const by = d.presence.byPage, total = d.presence.total;
+      const onForm = d.presence.form + d.presence.uploading + d.presence.submitted;
+      const counts = { home: by.home || 0, info: by.info || 0, links: Math.max(0, (by.links || 0) - onForm), form: Math.min(onForm, by.links || onForm), directory: by.directory || 0, sponsors: by.sponsors || 0 };
+      for (const tile of $("vgrid").children) {
+        const n = counts[tile.dataset.page] ?? 0, b = tile.querySelector("b"), v = String(n);
+        if (b.textContent !== "–" && b.textContent !== v) { tile.classList.remove("flash"); void tile.offsetWidth; tile.classList.add("flash"); }
+        b.textContent = v;
+        tile.classList.toggle("on", n > 0);
+        tile.querySelector("i").style.width = (total ? Math.round(100 * n / total) : 0) + "%";
+        tile.title = n + (n === 1 ? " person" : " people") + " on " + tile.querySelector("span").textContent + " right now";
+      }
+      const extra = [];
+      if (by.other) extra.push((by.other) + " on another address");
+      $("pages").textContent = total ? total + " on the site in all" + (extra.length ? " · " + extra.join(" · ") : "") + ". Refreshes every few seconds. Someone leaves the count when they close the page, or within a minute of putting it in the background." : "Nobody on the site right now.";
       $("feed").replaceChildren(...(d.activity.length ? d.activity.slice(0, 25).map((a) => el("li", { class: a.kind }, el("time", { datetime: a.at, title: ADL.format(new Date(a.at)), text: HM.format(new Date(a.at)) }), a.text)) : [el("li", { text: "Nothing yet since the last restart." })]));
       const pipe = [];
       for (const u of d.pipeline.uploading) pipe.push(el("li", {}, u.name + " · " + u.mb + " MB · started " + ago(u.since)));
