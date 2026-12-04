@@ -9,6 +9,7 @@
     "optional project images, up to three, PNG only (type checked, no quality rule), up to 250 MB each",
     "optional LinkedIn, Instagram and website links, and place of origin",
     "project titles and overviews (up to 150 words)",
+    "times each graduate's directory profile was opened (views.log: time and name key only, nothing about the viewer)",
     "keyed HMAC of client IP addresses, in memory only, for rate limits",
     "committee approvals and small web copies of project images for the Student Directory (public only once approved)",
     "admin console: hashed sessions, an audit log of every change (who, when, before and after), and the three admins' email addresses",

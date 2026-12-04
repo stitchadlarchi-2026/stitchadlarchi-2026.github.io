@@ -56,7 +56,7 @@
       <div class="vtile" data-page="info"><b>–</b><span>Info</span><i></i></div>
       <div class="vtile" data-page="links"><b>–</b><span>Links</span><i></i></div>
       <div class="vtile" data-page="form"><b>–</b><span>Exhibition form</span><i></i></div>
-      <div class="vtile" data-page="directory"><b>–</b><span>Student Directory</span><i></i></div>
+      <button type="button" class="vtile vlink" data-page="directory" id="openViews" aria-haspopup="dialog"><b>–</b><span>Student Directory</span><em>Views by person →</em><i></i></button>
       <div class="vtile" data-page="sponsors"><b>–</b><span>Sponsors</span><i></i></div>
     </div>
     <p class="pages" id="pages"></p>
@@ -99,6 +99,31 @@
     </aside>
   </div>
 </div>
+
+<!-- Student Directory: profile views by person -->
+<dialog class="drawer views" id="views" aria-labelledby="vTitle">
+  <div class="vwrap">
+    <header class="drawer-head">
+      <div>
+        <p class="state">Student Directory</p>
+        <h2 id="vTitle">Profile views by person</h2>
+        <p class="hint" id="vMeta">Loading…</p>
+      </div>
+      <button type="button" class="link" id="vClose" aria-label="Close">Close ✕</button>
+    </header>
+    <div class="vtools">
+      <input id="vSearch" type="search" placeholder="Search by name" autocomplete="off" aria-label="Search the Student Directory by name">
+      <div class="vrange chips" role="group" aria-label="Graph range">
+        <button type="button" data-range="1h" aria-pressed="false">1 hour</button>
+        <button type="button" data-range="24h" aria-pressed="true">24 hours</button>
+        <button type="button" data-range="7d" aria-pressed="false">7 days</button>
+        <button type="button" data-range="14d" aria-pressed="false">14 days</button>
+      </div>
+    </div>
+    <div class="vhead" aria-hidden="true"><span>Name</span><span>On it now</span><span id="vColViews">Views, 24 h</span></div>
+    <ul class="vlist" id="vList"></ul>
+  </div>
+</dialog>
 
 <!-- Editor -->
 <dialog class="drawer" id="drawer" aria-labelledby="dName">

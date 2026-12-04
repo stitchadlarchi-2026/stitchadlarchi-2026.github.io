@@ -57,7 +57,9 @@
 
   // The live view in the admin console: every 20 seconds while the tab is
   // open, which page it is on and whether the form is being filled in or is
-  // uploading. The id is random, made fresh on each page load and held only
+  // uploading. On a graduate's profile in the Student Directory it adds that
+  // profile's address (#directory/jane-citizen), so the console can count
+  // how often each profile is opened. The id is random, made fresh on each page load and held only
   // in this variable: never stored, never sent anywhere else. The service
   // keeps it in memory for under a minute.
   var id = '';
@@ -85,7 +87,13 @@
         if (open && ((typed && typed.value) || form.contains(document.activeElement))) act = 'form';
       }
     }
-    return page + ' ' + act;
+    var profile = '';
+    if (page === 'directory') {
+      var p = location.hash.replace(/^#/, '').split('/')[1] || '';
+      try { p = decodeURIComponent(p); } catch (e) { p = ''; }
+      if (/^[a-z0-9-]{1,80}$/.test(p)) profile = ' ' + p;
+    }
+    return page + ' ' + act + profile;
   }
   function beat(force) {
     if (document.visibilityState === 'hidden') return;

@@ -191,6 +191,16 @@ No cookie, no storage, no IP kept; the service holds it in memory for 50 seconds
 most 5000 tabs. That is what "on the site now" counts. The activity feed (started,
 finished, failed, saved, admin changes) is the last 60 events, in memory only.
 
+**Profile views (2026-12-04).** On a graduate's profile the heartbeat also carries that
+profile's public address (`#directory/jane-citizen`). When a tab arrives on a profile it was
+not on a moment ago, the service appends one line to `views.log` on `submissions-data`:
+the time and the graduate's name key. Nothing about the viewer is written: no heartbeat id,
+no IP, no fingerprint. The heartbeat id is held in memory for 30 minutes only to stop a
+re-beat or a tab returning from the background counting twice. Unknown profiles are ignored,
+and one address can log at most 1200 views a minute. The log is the graduates' own usage
+data, shown only in the admin console, and is deleted with everything else on the deletion
+date.
+
 ## Accepted risks (2026-11-25, revisit 2027-01-31)
 
 - **Email codes, not Cloudflare Access, on the admin console (2026-11-27).** Anyone who

@@ -110,7 +110,7 @@ createServer(async (req, res) => {
     // check here because dev runs it with no TURNSTILE_SECRET.
     const html = await readFile(file, 'utf8');
     // ...and add the usage beacon, as nginx does, for the console's live view.
-    res.end(html.replace(/data-sitekey="[^"]*"/g, 'data-sitekey="1x00000000000000000000AA"').replace('</body>', '<script src="/_u.js" defer></script></body>'));
+    res.end(html.replace(/data-sitekey="[^"]*"/g, 'data-sitekey="1x00000000000000000000AA"').replace('</body>', '<script src="/_u.js?v=2" defer></script></body>'));
     return;
   }
   createReadStream(file).pipe(res);
