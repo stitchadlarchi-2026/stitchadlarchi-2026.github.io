@@ -183,6 +183,9 @@ browsers and Cloudflare keep for hours. nginx adds it to the page as
 
 Profile views ("Views by person", from the Student Directory tile) are
 `/data/views.log`, one line per opened profile: `{"at": <ms>, "key": "<name key>"}`.
+The console's line graphs read `/data/metrics.log`: one line a minute with
+every live number (its peak that minute), trimmed to 14 days on each start
+and once a day. The graphs fill in from the moment it was deployed.
 Locally, `node deploy/submissions/dev.mjs` runs the console at
 `http://localhost:8001`: sign in as `dev@example.com`, and the code prints in
 that terminal instead of being emailed.

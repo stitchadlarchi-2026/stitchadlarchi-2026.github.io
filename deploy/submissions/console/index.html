@@ -41,6 +41,15 @@
     <p class="me"><span id="me"></span> <button type="button" class="link" id="logout">Sign out</button></p>
   </header>
 
+  <div class="rangebar">
+    <span>Graphs over the last</span>
+    <div class="chips" role="group" aria-label="Range for every graph">
+      <button type="button" data-range="1h" aria-pressed="false">1 hour</button>
+      <button type="button" data-range="24h" aria-pressed="true">24 hours</button>
+      <button type="button" data-range="7d" aria-pressed="false">7 days</button>
+      <button type="button" data-range="14d" aria-pressed="false">14 days</button>
+    </div>
+  </div>
   <section class="live" aria-label="Live">
     <div class="stat big"><b id="sOnline">–</b><span>On the site now</span></div>
     <div class="stat"><b id="sForm">–</b><span>Filling in the form</span></div>
@@ -120,6 +129,7 @@
         <button type="button" data-range="14d" aria-pressed="false">14 days</button>
       </div>
     </div>
+    <div class="vchart vtotal" id="vTotal"></div>
     <div class="vhead" aria-hidden="true"><span>Name</span><span>On it now</span><span id="vColViews">Views, 24 h</span></div>
     <ul class="vlist" id="vList"></ul>
   </div>

@@ -331,7 +331,8 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
       return json(res, 200, { version: ctx.version(), submissions: list });
     }
     if (path === '/api/audit' && req.method === 'GET') return json(res, 200, { entries: await readAudit() });
-    if (path === '/api/views' && req.method === 'GET') return json(res, 200, viewsSummary());
+    if (path === '/api/views' && req.method === 'GET') return json(res, 200, { ...viewsSummary(), totalSeries: viewSeries(rangeOf(req)) });
+    if (path === '/api/metrics' && req.method === 'GET') return json(res, 200, metricSeries(rangeOf(req)));
     const viewsOf = /^\/api\/views\/([^/]{1,400})$/.exec(path);
     if (viewsOf && req.method === 'GET') {
       let key;
@@ -464,6 +465,103 @@ export async function startConsole(ctx, { port, emails, origin, mailFrom, resend
     await ctx.save(r);
     await audit(email, `${had} the ${ctx.KINDS[kind].label} of`, r, { kind, bytes: r.files[kind]?.storedSize });
     return json(res, 200, { ok: true, had });
+  }
+
+  // ---------------------------------------------------------- history
+  // Every live number, once a minute, for the console's line graphs: the
+  // highest each reached that minute (sampled every 5 seconds), so a short
+  // rush still shows. metrics.log on the data volume keeps 14 days and holds
+  // counts only, nothing about anyone.
+  const METRICS_FILE = join(ctx.DATA, 'metrics.log');
+  const KEEP_MS = 14 * 24 * 3600e3;
+  const NAMES = ['total', 'home', 'info', 'links', 'form', 'directory', 'sponsors', 'typing', 'uploading', 'people', 'waiting', 'queue'];
+  /** Running counts (sum over time, not peaks): people submitted, waiting review, files coming down. */
+  const LEVELS = new Set(['people', 'waiting', 'queue']);
+  const history = [];
+  let minute = null;
+  function snapshot() {
+    const d = live();
+    const by = d.presence.byPage;
+    const onForm = d.presence.form + d.presence.uploading + d.presence.submitted;
+    return {
+      total: d.presence.total, home: by.home || 0, info: by.info || 0, links: Math.max(0, (by.links || 0) - onForm),
+      form: Math.min(onForm, by.links || onForm), directory: by.directory || 0, sponsors: by.sponsors || 0,
+      typing: d.presence.form, uploading: Math.max(d.presence.uploading, d.pipeline.uploading.length),
+      people: d.totals.people, waiting: d.totals.directory?.waiting ?? 0,
+      queue: d.pipeline.comingDown.waiting + d.pipeline.comingDown.transferring,
+    };
+  }
+  function sample() {
+    const now = Date.now(), at = Math.floor(now / 60e3) * 60e3;
+    let v;
+    try { v = snapshot(); } catch { return; }
+    if (minute && minute.at !== at) {
+      history.push(minute);
+      const line = JSON.stringify(minute) + '\n';
+      appendFile(METRICS_FILE, line).catch((e) => console.error('metrics: write failed', e.message));
+      while (history.length && history[0].at < now - KEEP_MS) history.shift();
+      minute = null;
+    }
+    if (!minute) minute = { at, v };
+    else for (const k of NAMES) minute.v[k] = LEVELS.has(k) ? v[k] : Math.max(minute.v[k], v[k]);
+  }
+  async function loadHistory() {
+    let text = '';
+    try { text = await readFile(METRICS_FILE, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') console.error('metrics: could not read', e.message); }
+    const since = Date.now() - KEEP_MS;
+    for (const line of text.split('\n')) {
+      if (!line) continue;
+      try { const m = JSON.parse(line); if (m.at >= since && m.v) history.push(m); } catch {}
+    }
+    history.sort((a, b) => a.at - b.at);
+    // keep the file to 14 days: rewrite it on start
+    const tmp = METRICS_FILE + '.tmp';
+    await writeFile(tmp, history.map((m) => JSON.stringify(m) + '\n').join(''));
+    await rename(tmp, METRICS_FILE);
+  }
+  await loadHistory().catch((e) => console.error('metrics: could not compact', e.message));
+  setInterval(sample, 5000).unref();
+  setInterval(() => loadHistory().catch(() => {}), 24 * 3600e3).unref();
+
+  /** Graph buckets per range: the step for the live numbers and for profile views. */
+  const SPANS = {
+    '1h': { ms: 3600e3, size: 60e3, views: 5 * 60e3 },
+    '24h': { ms: 24 * 3600e3, size: 15 * 60e3, views: 3600e3 },
+    '7d': { ms: 7 * 24 * 3600e3, size: 3600e3, views: 6 * 3600e3 },
+    '14d': { ms: 14 * 24 * 3600e3, size: 2 * 3600e3, views: 12 * 3600e3 },
+  };
+  const rangeOf = (req) => { const r = new URL(req.url ?? '/', 'http://x').searchParams.get('range'); return SPANS[r] ? r : '24h'; };
+  /** Each live number over the range: its peak in each bucket (running counts: the last value). */
+  function metricSeries(range) {
+    const { ms, size } = SPANS[range], now = Date.now();
+    const start = Math.floor((now - ms) / size) * size + size;
+    const n = Math.floor((now - start) / size) + 1;
+    const series = Object.fromEntries(NAMES.map((k) => [k, new Array(n).fill(null)]));
+    const rows = minute ? [...history, minute] : history;
+    for (const m of rows) {
+      const i = Math.floor((m.at - start) / size);
+      if (i < 0 || i >= n) continue;
+      for (const k of NAMES) {
+        const v = m.v[k] ?? 0, cur = series[k][i];
+        series[k][i] = LEVELS.has(k) ? v : cur === null ? v : Math.max(cur, v);
+      }
+    }
+    // no sample (the service was down, or before history began): no one counted for live numbers; running counts carry on
+    for (const k of NAMES) {
+      let prev = null;
+      series[k] = series[k].map((v) => { if (v === null) return LEVELS.has(k) ? prev : 0; prev = v; return v; });
+    }
+    return { range, start, size, since: history.length ? new Date(history[0].at).toISOString() : null, series };
+  }
+  /** All profile views over the range, counted per bucket. */
+  function viewSeries(range) {
+    const { ms, views: size } = SPANS[range], now = Date.now();
+    const start = Math.floor((now - ms) / size) * size + size;
+    const counts = new Array(Math.floor((now - start) / size) + 1).fill(0);
+    for (const times of ctx.views.values()) {
+      for (let i = times.length - 1; i >= 0 && times[i] >= start; i--) counts[Math.floor((times[i] - start) / size)] += 1;
+    }
+    return { start, size, counts };
   }
 
   const server = createServer((req, res) => {
